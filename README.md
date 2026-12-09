@@ -67,10 +67,10 @@ Without `--db`, the server uses `FOODSCAPE_DB`, then the newest `~/Data/nyc-food
 
 ### Questions to try
 
-1. "What pages does the NYC Foodscape Navigator have, and what does the Food Assistance page show?" (`list_pages`, `get_page`)
+1. "What pages does the NYC Foodscape Navigator have, and what does the SNAP page show?" (`list_pages`, `get_page`)
 2. "What is the food profile of Mott Haven in the Bronx?" (`food_profile`)
 3. "Which food pantries near Bronx Community District 1 are open on Saturday at 10 AM?" (`find_food_help`)
-4. "Which tables in the dashboard are not published anywhere else, and where does the SNAP monthly table come from?" (`list_tables`, `source_of`)
+4. "Which SNAP tables in the dashboard are not published anywhere else, and where does the SNAP monthly table come from?" (`list_tables`, `source_of`)
 5. "Show me the Farmers Markets table for Brooklyn, and describe its columns." (`describe_table`, `query_table`)
 
 ## Development

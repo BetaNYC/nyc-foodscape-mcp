@@ -321,13 +321,21 @@ def visual_query(ids, visual, filters):
             aliases[ent] = f"t{len(aliases)}"
         return aliases[ent]
 
-    select, seen = [], set()
+    select, seen, notes = [], set(), []
     for p in projections:
         name = p.get("queryRef") or json.dumps(p["field"])[:80]
         if name in seen:
             continue
         seen.add(name)
-        select.append(dict(rewrite_refs(p["field"], alias_of), Name=name))
+        field = p["field"]
+        if "GroupRef" in field and field["GroupRef"].get("GroupedColumns"):
+            # A report-defined group (bins or a value grouping) is not a model field; querydata
+            # rejects it on its own. Ask for the column it groups and say so.
+            g = field["GroupRef"]
+            field = g["GroupedColumns"][0]
+            notes.append(f"{g.get('Property')} is shown as its underlying column "
+                         f"{field.get('Column', {}).get('Property')}; the dashboard groups those values")
+        select.append(dict(rewrite_refs(field, alias_of), Name=name))
     where, applied = [], []
     for f in filters:
         local = {x["Name"]: x["Entity"] for x in f.get("From", [])}
@@ -335,7 +343,8 @@ def visual_query(ids, visual, filters):
             where.append(rewrite_refs(w, alias_of, local))
             applied.append(describe_condition(w.get("Condition", {})))
     frm = [{"Name": a, "Entity": e, "Type": 0} for e, a in aliases.items()]
-    return body_for(ids, frm, select, window={"Count": PAGE}, where=where or None), [s["Name"] for s in select], applied
+    return (body_for(ids, frm, select, window={"Count": PAGE}, where=where or None), [s["Name"] for s in select],
+            applied, notes)
 
 
 def page_visuals(doc):
@@ -559,7 +568,7 @@ class Run:
                 rec = {"page_id": pid, "ord": vord, "id": c.get("name"), "type": v.get("visualType") or (
                        "group" if "visualGroup" in c else None), "title": visual_title(v),
                        "position": c.get("position"), "fields": [], "filters_applied": [],
-                       "header": None, "rows": None, "error": None}
+                       "header": None, "rows": None, "error": None, "notes": []}
                 out.append(rec)
                 rec["entities"] = sorted(entities_in(v.get("query")))
                 if not v.get("query"):
@@ -567,7 +576,7 @@ class Run:
                 built = visual_query(ids, v, filters_for(page, c))
                 if not built:
                     continue
-                body, rec["fields"], rec["filters_applied"] = built
+                body, rec["fields"], rec["filters_applied"], rec["notes"] = built
                 resp = self.query(f"visuals/{pord:02d}-{slug(pid)}/{slug(rec['id'] or str(vord))}.json.gz", body,
                                   f"visual {page['content'].get('displayName')}/{rec['title'] or rec['id']}")
                 header, rows, _, _, err = decode(resp) if resp else (None, None, None, None, "no response")
@@ -632,7 +641,7 @@ def build_db(path, meta, doc, schema, entities, tables, visuals, register_csv):
       create table meta (key text primary key, value text);
       create table pages (ord integer, id text primary key, name text, hidden integer, visual_count integer);
       create table visuals (page_id text, ord integer, id text, type text, title text, position text,
-        fields text, filters_applied text, columns text, rows text, row_count integer, error text);
+        fields text, filters_applied text, columns text, rows text, row_count integer, error text, notes text);
       create table tables (name text primary key, sqlite_name text, hidden integer, columns text, measures text,
         measure_values text, nonnull text, model_rows integer, rows_saved integer, groups_saved integer,
         rows_match_model integer, broken_columns text, error text, pages text);
@@ -655,11 +664,11 @@ def build_db(path, meta, doc, schema, entities, tables, visuals, register_csv):
         for ent in v.get("entities", []):
             used_on.setdefault(ent, set()).add(page_names.get(v["page_id"]))
     for v in visuals:
-        db.execute("insert into visuals values (?,?,?,?,?,?,?,?,?,?,?,?)", (
+        db.execute("insert into visuals values (?,?,?,?,?,?,?,?,?,?,?,?,?)", (
             v["page_id"], v["ord"], v["id"], v["type"], v["title"], json.dumps(v["position"]), json.dumps(v["fields"]),
             json.dumps(v["filters_applied"]), json.dumps(v["header"]) if v["header"] else None,
             json.dumps(v["rows"]) if v["rows"] is not None else None,
-            len(v["rows"]) if v["rows"] is not None else None, v["error"]))
+            len(v["rows"]) if v["rows"] is not None else None, v["error"], json.dumps(v.get("notes") or [])))
     sqlnames = data_table_names([t["name"] for t in tables])
     for t in tables:
         db.execute("insert into tables values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (

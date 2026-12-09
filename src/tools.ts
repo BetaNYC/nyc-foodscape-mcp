@@ -91,7 +91,7 @@ const OWN_TOOLS = [
     description: "One table's columns (type and how many rows have a value), its measures, BetaNYC's row-count check against the dashboard's model, its original source, and five sample rows.",
     inputSchema: obj({ table: S("Table name, from list_tables.") }, ["table"]) },
   { name: "query_table", title: "Rows from one table",
-    description: "Rows from any table, with optional columns, filters (=, !=, <, <=, >, >=, contains, in, is_null, not_null), sort, limit and offset. Text comparison ignores case.",
+    description: "Rows from any table (text longer than 300 characters, such as map shapes, is cut), with optional columns, filters (=, !=, <, <=, >, >=, contains, in, is_null, not_null), sort, limit and offset. Text comparison ignores case.",
     inputSchema: obj({
       table: S("Table name, from list_tables."),
       columns: { type: "array", items: { type: "string" }, description: "Columns to return. Default: all." },
@@ -110,7 +110,7 @@ const OWN_TOOLS = [
   { name: "food_profile", title: "A place's food profile",
     description: "Everything the dashboard's tables say about one borough, community district, neighborhood (NTA, always shown with its borough) or ZIP code: each table that has rows for it, with the first rows.",
     inputSchema: obj({ place: S("A borough (\"Bronx\"), community district (\"Bronx 1\", \"BX01\", \"201\"), neighborhood name or NTA code (\"BX0101\"), or ZIP code."),
-                       rows_per_table: I("Rows per table. Default 10.", 1, 50) }, ["place"]) },
+                       rows_per_table: I("Rows per table. Default 3.", 1, 50) }, ["place"]) },
   { name: "find_food_help", title: "Food pantries and soup kitchens near a place",
     description: "Food pantries and soup kitchens from the dashboard's food help list (hours by day), in a borough or ZIP code, or near a neighborhood or community district. Give a day, and a time too, to see only sites open then. Hours change: tell people to call ahead.",
     inputSchema: obj({
@@ -197,7 +197,7 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
       const rows = v.rows ? JSON.parse(String(v.rows)) : null;
       out.push({ id: v.id, type: v.type, title: v.title, ...(text ? { text } : {}),
                  ...(v.columns ? { columns: JSON.parse(String(v.columns)), row_count: v.row_count, rows: rows.slice(0, n),
-                                   filters_applied: JSON.parse(String(v.filters_applied ?? "[]")) } : {}),
+                                   filters_applied: JSON.parse(String(v.filters_applied ?? "[]")), ...visualNotes(v) } : {}),
                  ...(v.error ? { error: "The dashboard could not answer this chart's query when BetaNYC copied it." } : {}) });
     }
     return ok({ page: page.name, visuals: out, decorative_items_left_out: decor,
@@ -221,7 +221,7 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
     const fields = JSON.parse(String(v.fields ?? "[]"));
     const rows = v.rows ? JSON.parse(String(v.rows)) : null;
     return ok({ page: page.name, id: v.id, type: v.type, title: v.title, fields,
-                filters_applied: JSON.parse(String(v.filters_applied ?? "[]")),
+                filters_applied: JSON.parse(String(v.filters_applied ?? "[]")), ...visualNotes(v),
                 columns: v.columns ? JSON.parse(String(v.columns)) : null, row_count: v.row_count,
                 rows: rows ? rows.slice(0, a.limit ?? 200) : null,
                 ...(v.error ? { error: "The dashboard could not answer this chart's query when BetaNYC copied it." } : {}),
@@ -313,7 +313,7 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
   food_profile(s, a: { place: string; rows_per_table?: number }) {
     const r = resolvePlace(s, a.place);
     if ("error" in r) return toolError(r.error + (r.candidates ? `\n${r.candidates.join("\n")}` : "")) as Result;
-    const { tables, used } = foodProfile(s, r.place, a.rows_per_table ?? 10);
+    const { tables, used } = foodProfile(s, r.place, a.rows_per_table ?? 3);
     return ok({ place: r.place.label, kind: r.place.kind, tables_with_rows: tables.length, tables,
                 ...(tables.length ? {} : { note: "No table in the dashboard has rows for this place at this level. Try its borough." }),
                 coverage: "Only tables with a column for this kind of place are searched; tables that report only citywide numbers are not included.",
@@ -341,6 +341,11 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
 };
 
 // --------------------------------------------------------------------------- helpers
+
+function visualNotes(v: Row) {
+  const notes = v.notes ? JSON.parse(String(v.notes)) : [];
+  return notes.length ? { notes } : {};
+}
 
 function textish(c: string) {
   return `lower(cast(${c} as text))`;

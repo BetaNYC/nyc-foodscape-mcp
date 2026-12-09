@@ -80,7 +80,7 @@ class VisualQuery(unittest.TestCase):
         "Values": [[{"Literal": {"Value": "'2026'"}}]]}}}]}
 
     def test_aliases_and_filters(self):
-        body, fields, applied = h.visual_query({"modelId": 1, "datasetId": "d", "reportId": "r"}, self.VISUAL, [self.FILTER])
+        body, fields, applied, notes = h.visual_query({"modelId": 1, "datasetId": "d", "reportId": "r"}, self.VISUAL, [self.FILTER])
         q = body["queries"][0]["Query"]["Commands"][0]["SemanticQueryDataShapeCommand"]["Query"]
         self.assertEqual(q["From"], [{"Name": "t0", "Entity": "S - Things", "Type": 0}])
         self.assertEqual(q["Select"][0]["Aggregation"]["Expression"]["Column"]["Expression"], {"SourceRef": {"Source": "t0"}})

@@ -155,7 +155,12 @@ export function quote(name: string): string {
 }
 
 /** Drop the harvester's per-row count column from a row for display, keeping it only when it is not 1. */
+/** Long text (map shapes as WKT, mostly) is cut to LONG_TEXT characters, saying how long it was. */
 export function clean(row: Row): Row {
   const { __rows, ...rest } = row;
+  for (const [k, v] of Object.entries(rest)) {
+    if (typeof v === "string" && v.length > LONG_TEXT) rest[k] = `${v.slice(0, LONG_TEXT)}… (${v.length} characters; cut here)`;
+  }
   return __rows === 1 || __rows === undefined ? rest : { ...rest, identical_rows: __rows };
 }
+export const LONG_TEXT = 300;
