@@ -174,7 +174,7 @@ export const INSTRUCTIONS =
   "Answers questions about the NYC Foodscape Navigator, the NYC Mayor's Office of Food Policy's public food dashboard, " +
   "from a copy BetaNYC harvests when the dashboard is refreshed. It never contacts the dashboard while answering. " +
   "Always pass on each answer's source line: the publisher, the refresh date, the dashboard link, the table's original source, " +
-  "and 'BetaNYC modified this data' when the answer says so. Food pantry hours change: tell people to call ahead or check https://foodhelp.nyc.gov/. " +
+  "and, when the source line says 'BetaNYC modified this data', repeat that sentence word for word, never paraphrased. Food pantry hours change: tell people to call ahead or check https://foodhelp.nyc.gov/. " +
   "This server cannot look up a street address or say which neighborhood an address is in. Ask for the borough, ZIP code, " +
   "neighborhood or community district instead, and do not name an official neighborhood from memory.\n\n" +
   betanyc.instructions;
