@@ -226,11 +226,13 @@ def decode(resp):
                         v = it[s["N"]]
                         if "DN" in s and isinstance(v, int):
                             v = dicts[s["DN"]][v]
-                    else:
+                    elif ci < len(cols):
                         v = cols[ci]
                         ci += 1
                         if "DN" in s and isinstance(v, int):
                             v = dicts[s["DN"]][v]
+                    else:
+                        v = None  # a blank measure: the item has its schema but no value
                     row.append(v)
                 prev = row
                 rows.append(row)

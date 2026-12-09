@@ -56,6 +56,10 @@ class Decode(unittest.TestCase):
         resp = {"results": [{"result": {"error": {"code": "QueryError"}}}]}
         self.assertEqual(h.decode(resp)[4], {"error": {"code": "QueryError"}})
 
+    def test_blank_measure(self):
+        resp = dsr([{"Value": "M0", "Name": "m"}], [{"N": "M0", "T": 3}], [{}])
+        self.assertEqual(h.decode(resp)[1], [[None]])
+
     def test_restart_token(self):
         r = dsr(SITES_SELECT, SITES_SCHEMA, [{"C": ["x", 0, "y", 1]}], dicts={"D0": ["Bronx"]}, ic=False, rt=[["'x'"]])
         _, rows, ic, rt, _ = h.decode(r)
@@ -113,21 +117,41 @@ class Drift(unittest.TestCase):
 
 def write_fixture(path):
     """A small SQLite in the harvester's real layout, with made-up values."""
-    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    help_cols = ["Program Name", "Program Type", "Address", "Borough", "NTA", "Community District", "Latitude",
-                 "Longitude", "Phone"] + days
+    # The food help table's real column names (D - CFC_FoodHelp_Sites), made-up sites.
+    days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    hours_cols = [f"{svc}_{d}_{k}{i}" for svc in ("fp", "sk") for d in days for i in (1, 2) for k in ("open", "close")]
+    help_cols = ["program", "type_fp", "type_sk", "Site Type", "distadd", "distboro", "distzip", "Borough", "org_phone",
+                 "lat", "lon", "status", "fp_days_orig", "fp_hours_orig", "fp_notes", "sk_notes"] + hours_cols
+
+    def site(name, fp, sk, typ, addr, boro, z, borough, lat, lon, hours):
+        r = dict.fromkeys(help_cols)
+        r.update({"program": name, "type_fp": fp, "type_sk": sk, "Site Type": typ, "distadd": addr, "distboro": boro,
+                  "distzip": z, "Borough": borough, "org_phone": "555-0100", "lat": lat, "lon": lon, "status": "Open"})
+        r.update(hours)
+        return [r[c] for c in help_cols] + [1]
     help_rows = [
-        ["Example Pantry One", "Food Pantry", "1 Example St", "Bronx", "BX0101", "201", 40.81, -73.92, "555-0100",
-         "9:00 AM - 12:00 PM", None, "9:00 AM - 12:00 PM", None, None, None, None, 1],
-        ["Example Kitchen Two", "Soup Kitchen", "2 Sample Ave", "Brooklyn", "BK0202", "302", 40.69, -73.98, "555-0101",
-         None, "11:30 AM - 1:30 PM", None, "11:30 AM - 1:30 PM", None, "10:00 AM - 2:00 PM", None, 1],
-        ["Example Pantry Three", "Food Pantry", "3 Test Rd", "Brooklyn", "BK0202", "302", 40.70, -73.97, None,
-         None, None, None, None, "4:00 PM - 7:00 PM", None, None, 1],
+        site("Example Pantry One", "FP", "", "Food Pantry", "1 Example St", "BX", "10451", "Bronx", 40.81, -73.92,
+             {"fp_mon_open1": "09:00 AM", "fp_mon_close1": "12:00 PM", "fp_wed_open1": "09:00 AM", "fp_wed_close1": "12:00 PM"}),
+        site("Example Kitchen Two", None, "SK", "Soup Kitchen", "2 Sample Ave", "BK", "11201", "Brooklyn", "40.69", -73.98,
+             {"sk_tue_open1": "11:30 AM", "sk_tue_close1": "01:30 PM", "sk_sat_open1": "10:00 AM", "sk_sat_close1": "02:00 PM"}),
+        site("Example Pantry Three", "FP", None, "Food Pantry", "3 Test Rd", "BK", "11201", "Brooklyn", 40.70, -73.97,
+             {"fp_fri_open1": "04:00 PM", "fp_fri_close1": "07:00 PM"}),
     ]
-    snap_cols = ["Community District", "Borough", "NTA Name", "NTA Code", "Year", "SNAP Recipients"]
+    snap_cols = ["BoroCD", "Borough", "NTA Name", "nta", "Year", "SNAP Recipients"]
     snap_rows = [["201", "Bronx", "Mott Haven-Port Morris", "BX0101", 2025, 100, 1],
                  ["302", "Brooklyn", "Downtown Brooklyn-DUMBO-Boerum Hill", "BK0202", 2025, 50, 1]]
+    nta_cols = ["NTA2020", "NTAName", "BoroName", "NTALatitude", "NTALongitude"]
+    nta_rows = [["BX0101", "Mott Haven-Port Morris", "Bronx", 40.806, -73.920, 1],
+                ["BK0202", "Downtown Brooklyn-DUMBO-Boerum Hill", "Brooklyn", 40.695, -73.985, 1]]
+    cd_cols = ["boro_cd", "CDLatitude", "CDLongitude"]
+    cd_rows = [[201, 40.81, -73.92, 1], [302, 40.69, -73.98, 1]]
     tables = [
+        {"name": "S - NTA Location and Census", "hidden": False, "columns": [{"name": c, "type": 1} for c in nta_cols],
+         "measures": [], "header": nta_cols + ["__rows"], "rows": nta_rows, "nonnull": {c: 2 for c in nta_cols},
+         "model_rows": 2, "rows_saved": 2, "groups_saved": 2, "rows_match_model": True},
+        {"name": "S - CD Location and Census", "hidden": False, "columns": [{"name": c, "type": 4} for c in cd_cols],
+         "measures": [], "header": cd_cols + ["__rows"], "rows": cd_rows, "nonnull": {c: 2 for c in cd_cols},
+         "model_rows": 2, "rows_saved": 2, "groups_saved": 2, "rows_match_model": True},
         {"name": "D - CFC_FoodHelp_Sites", "hidden": False, "columns": [{"name": c, "type": 1} for c in help_cols],
          "measures": [], "header": help_cols + ["__rows"], "rows": help_rows, "nonnull": {c: 3 for c in help_cols},
          "model_rows": 3, "rows_saved": 3, "groups_saved": 3, "rows_match_model": True},
@@ -143,7 +167,7 @@ def write_fixture(path):
         {"content": {"name": "p2", "displayName": "SNAP", "visibility": "HiddenInViewMode"}, "visualContainers": []}]}}
     visuals = [
         {"page_id": "p1", "ord": 0, "id": "v1", "type": "card", "title": "Food help sites",
-         "position": {"x": 0, "y": 0}, "fields": ["CountNonNull(D - CFC_FoodHelp_Sites.Program Name)"],
+         "position": {"x": 0, "y": 0}, "fields": ["CountNonNull(D - CFC_FoodHelp_Sites.program)"],
          "filters_applied": [], "entities": ["D - CFC_FoodHelp_Sites"], "header": ["sites"], "rows": [[3]], "error": None},
         {"page_id": "p1", "ord": 1, "id": "v2", "type": "barChart", "title": "SNAP recipients by borough",
          "position": {"x": 0, "y": 100}, "fields": ["S - SNAP by District.Borough", "Sum(S - SNAP by District.SNAP Recipients)"],

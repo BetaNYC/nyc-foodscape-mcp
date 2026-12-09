@@ -1,0 +1,93 @@
+# nyc-foodscape-mcp
+
+An MCP server for the **NYC Foodscape Navigator**, the NYC Mayor's Office of Food Policy's public food dashboard. It lets AI assistants answer questions about the dashboard's pages and charts, every table behind them, what the data says about one neighborhood, community district or borough, and which food pantries and soup kitchens are open near a place on a given day.
+
+Built by [BetaNYC](https://beta.nyc). It is not an official City service. [What's changed](WHATS-CHANGED.md) · [Where the data comes from](DATA-SOURCES.json)
+
+**Status:** early. Not published to npm yet. The data file will be attached to GitHub releases.
+
+## How it works
+
+1. **A harvester** (`harvester/harvest.py`, Python standard library only) checks once a day whether the dashboard was refreshed. Only when it was, it copies every table and re-runs every chart's query through the same public calls a visitor's browser makes: one request at a time, at least 2.5 seconds apart, with a User-Agent that names BetaNYC and this repo. It writes one SQLite file per refresh, plus the raw responses (gzipped) and a manifest. It checks each table's row count against the dashboard's own count, and stops if the dashboard's tables or columns change shape.
+2. **The server** reads that SQLite file only. **It never contacts the dashboard while answering a question.**
+
+Every answer names the NYC Mayor's Office of Food Policy and the NYC Foodscape Navigator, the date the dashboard was refreshed, a link to it, and where each table first came from (BetaNYC's register of the dashboard's tables, `data/table-register.csv`). When a tool filters, combines or reshapes the data, the answer says "BetaNYC modified this data" and how.
+
+## Tools
+
+| Tool | What it answers |
+|---|---|
+| `list_pages` | The dashboard's pages, how many charts each has, and the tables they use |
+| `get_page` | Every chart on a page: title, type, text, and the numbers it shows |
+| `get_visual` | One chart's data, as one flat table, with the filters the page opens with |
+| `list_tables` | Every table, with row counts, pages, and where it comes from |
+| `describe_table` | One table's columns, measures, row-count check, source and sample rows |
+| `query_table` | Rows from any table, with filters, columns, sort, limit and offset |
+| `source_of` | The original publisher and dataset of a table or chart |
+| `food_profile` | Everything the tables say about a borough, community district, neighborhood (shown with its borough) or ZIP code |
+| `find_food_help` | Food pantries and soup kitchens in a borough or ZIP, or near a neighborhood or district, open on a day and time |
+| `about_data`, `whats_changed`, `about_betanyc` | Where the data comes from, what changed in this server, and who built it |
+
+## Try it
+
+You need Node.js 22.13 or later and Python 3.9 or later.
+
+```bash
+git clone https://github.com/BetaNYC/nyc-foodscape-mcp.git
+cd nyc-foodscape-mcp
+npm install && npm run build
+```
+
+Get a data file. Either harvest one yourself (it takes a while and is gentle on purpose):
+
+```bash
+npm run harvest -- --out ~/Data/nyc-foodscape
+```
+
+or point the server at a file someone already harvested. Then add the server to an MCP client. For a command-line client that takes `mcp add`:
+
+```bash
+claude mcp add nyc-foodscape -- node "$PWD/dist/index.js" --db ~/Data/nyc-foodscape/2026-12-08/foodscape.sqlite
+```
+
+For a client configured with JSON:
+
+```json
+{
+  "mcpServers": {
+    "nyc-foodscape": {
+      "command": "node",
+      "args": ["/path/to/nyc-foodscape-mcp/dist/index.js", "--db", "/path/to/foodscape.sqlite"]
+    }
+  }
+}
+```
+
+Without `--db`, the server uses `FOODSCAPE_DB`, then the newest `~/Data/nyc-foodscape/<date>/foodscape.sqlite`.
+
+### Questions to try
+
+1. "What pages does the NYC Foodscape Navigator have, and what does the Food Assistance page show?" (`list_pages`, `get_page`)
+2. "What is the food profile of Mott Haven in the Bronx?" (`food_profile`)
+3. "Which food pantries near Bronx Community District 1 are open on Saturday at 10 AM?" (`find_food_help`)
+4. "Which tables in the dashboard are not published anywhere else, and where does the SNAP monthly table come from?" (`list_tables`, `source_of`)
+5. "Show me the Farmers Markets table for Brooklyn, and describe its columns." (`describe_table`, `query_table`)
+
+## Development
+
+```bash
+npm test                                   # builds, runs the server tests and the harvester tests
+python3 -I harvester/test_harvest.py --write-fixture   # rebuild the test fixture
+```
+
+Tests use a small fixture with made-up values. CI never calls the dashboard.
+
+`src/betanyc-tools.ts` is a copy of BetaNYC's shared module. Never edit it here.
+
+Running the harvest every day: [ops/README.md](ops/README.md).
+
+## Credits and terms
+
+Data: NYC Mayor's Office of Food Policy, NYC Foodscape Navigator, and the original publishers named in each answer. The decoder for Power BI's compressed responses is ported from BetaNYC's archive of NYPD's public Power BI dashboards.
+
+Code: [MIT](LICENSE), BetaNYC, a project of the Fund for the City of New York. Questions: lab@beta.nyc.
