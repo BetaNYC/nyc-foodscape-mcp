@@ -38,7 +38,7 @@
         "end": null,
         "geography": "New York City",
         "known_gaps": [
-          "The dashboard's ArcGIS maps read 14 map layers straight from ArcGIS; those layers are not in the dashboard's data model and are not copied.",
+          "The dashboard's ArcGIS maps read 14 map layers straight from ArcGIS; those layers are not in the dashboard's data model. BetaNYC copies them separately (see the foodscape-map-layers source).",
           "A chart's numbers are as the page opens; a slicer changed on the live page would change them.",
           "A few calculated columns fail inside the dashboard's own model and cannot be copied; describe_table names them."
         ]
@@ -55,6 +55,58 @@
       "caveats": [
         "Food pantry and soup kitchen hours change. Call ahead, or check https://foodhelp.nyc.gov/ or 311.",
         "The dashboard is a beta. Its tables and charts can change shape when it is refreshed; the harvester stops on any change instead of serving numbers that no longer fit."
+      ]
+    },
+    {
+      "id": "foodscape-map-layers",
+      "title": "NYC Foodscape Navigator map layers (ArcGIS)",
+      "what": "The public ArcGIS map layers the dashboard's maps draw: borough, community district and CDTA boundaries, food insecurity by census tract and by community district, SNAP participation by community district, supermarket need, grocery costs by congressional district, farmers markets, WIC program sites and authorized retailers, Shop Healthy stores, food scrap drop-off sites and food help programs.",
+      "source_name": "NYC Foodscape Navigator (Power BI report, Publish to web)",
+      "publisher": {
+        "name": "NYC Mayor's Office of Food Policy",
+        "url": "https://www.nyc.gov/site/foodpolicy/index.page"
+      },
+      "source_url": "https://app.powerbi.com/view?r=eyJrIjoiYTExZDk3YTQtODlmNy00YzkyLWJjNWUtMzhjYmZjZjJhNGMzIiwidCI6IjZmNjBmMGIzLTVmMDYtNGUwOS05NzE1LTk4OWRiYThjYzdkOCIsImMiOjN9",
+      "official": true,
+      "how_gathered": "BetaNYC's harvester reads each layer's link from the dashboard's own saved layout, then uses Esri's documented ArcGIS REST API: the layer's metadata, its feature count, and every feature as GeoJSON, paged, one request at a time and at least 2.5 seconds apart. It checks that the features saved equal the layer's own count. A layer that asks for a login or token is skipped and recorded. Each answer names the layer's own ArcGIS link.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "filtered"
+        ],
+        "detail": "Features are stored as their fields plus GeoJSON geometry in longitude and latitude (WGS84), as ArcGIS returns them. The place tools pick features and food help sites by whether they fall inside a community district or borough boundary from these layers, using BetaNYC's own point-in-polygon check."
+      },
+      "verify_at": "https://app.powerbi.com/view?r=eyJrIjoiYTExZDk3YTQtODlmNy00YzkyLWJjNWUtMzhjYmZjZjJhNGMzIiwidCI6IjZmNjBmMGIzLTVmMDYtNGUwOS05NzE1LTk4OWRiYThjYzdkOCIsImMiOjN9",
+      "freshness": {
+        "kind": "hook",
+        "key": "map_layers_copied"
+      },
+      "update_frequency": "irregular",
+      "coverage": {
+        "start": null,
+        "end": null,
+        "geography": "New York City",
+        "known_gaps": [
+          "Each layer belongs to the ArcGIS organization that hosts it; the layer's own link is in every answer. The dashboard does not say who maintains each one.",
+          "A point exactly on a boundary line may be counted on either side."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://www.nyc.gov/main/terms-of-use",
+        "credit_line": "Source: NYC Mayor's Office of Food Policy, NYC Foodscape Navigator."
+      },
+      "report_errors": {
+        "upstream_url": "https://www.nyc.gov/site/foodpolicy/index.page"
+      },
+      "tools": [
+        "list_map_layers",
+        "get_map_layer",
+        "food_profile",
+        "find_food_help"
+      ],
+      "caveats": [
+        "Food pantry and soup kitchen hours change. Call ahead, or check https://foodhelp.nyc.gov/ or 311."
       ]
     }
   ]

@@ -26,6 +26,18 @@ Python 3.9+ stdlib only. Run with `python3 -I`.
 Usage:
   python3 -I harvester/harvest.py --out ~/Data/nyc-foodscape [--force] [--accept-drift]
                                   [--check-only] [--date YYYY-MM-DD]
+  python3 -I harvester/harvest.py --out ~/Data/nyc-foodscape --layers-only [--date YYYY-MM-DD] [--force]
+    Only the dashboard's ArcGIS map layers, into an existing run's foodscape.sqlite (newest run
+    by default). A layer whose lastEditDate has not moved since that file's copy is skipped.
+
+The ArcGIS map layers: the dashboard's ArcGIS map visuals read public FeatureServer layers
+straight from ArcGIS, outside the Power BI model. Their URLs are read from the saved layout
+(modelsAndExploration), never from a list in this file. For each layer, per Esri's ArcGIS REST
+API (Query (Feature Service/Layer)): GET the layer's metadata (?f=json), the count
+(query?where=1=1&returnCountOnly=true), then every feature as GeoJSON in WGS84
+(outSR=4326, f=geojson), ordered by the object id field and paged with
+resultOffset/resultRecordCount at the layer's maxRecordCount. The saved count must equal the
+layer's own count. A layer that asks for a token or login is skipped and recorded, not worked around.
 Exit codes: 0 done or unchanged; 2 changed (with --check-only); 3 schema drift;
             4 blocked (login, CAPTCHA, 401/403); 5 finished with table or visual failures.
 """
@@ -42,7 +54,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 HARVESTER_VERSION = "0.1.0"
 DASHBOARD_URL = ("https://app.powerbi.com/view?r=eyJrIjoiYTExZDk3YTQtODlmNy00YzkyLWJjNWUtMzhjYmZjZjJhNGMzIiwidCI6"
@@ -63,16 +75,20 @@ class Blocked(Exception):
     """A login, CAPTCHA or bot check showed up. Stop."""
 
 
+class Unauthorized(Blocked):
+    """HTTP 401/403/407: the resource wants a login or token."""
+
+
 # --------------------------------------------------------------------------- fetching
 
 class Fetcher:
-    def __init__(self, gap=GAP, retries=6, timeout=300):
-        self.gap, self.retries, self.timeout = gap, retries, timeout
+    def __init__(self, gap=GAP, retries=6, timeout=300, per_host=True):
+        self.gap, self.retries, self.timeout, self.per_host = gap, retries, timeout, per_host
         self.last = {}
         self.count = 0
 
     def fetch(self, url, data=None, headers=None, method=None):
-        host = urlsplit(url).hostname
+        host = urlsplit(url).hostname if self.per_host else "*"
         hdrs = {"User-Agent": UA, "Accept-Encoding": "gzip"}
         hdrs.update(headers or {})
         delay = 30
@@ -95,7 +111,7 @@ class Fetcher:
                 self.last[host] = time.monotonic()
                 self.count += 1
                 if e.code in (401, 403, 407):
-                    raise Blocked(f"{url}: HTTP {e.code}")
+                    raise Unauthorized(f"{url}: HTTP {e.code}")
                 if e.code == 429 or e.code >= 500:
                     ra = e.headers.get("Retry-After")
                     sleep = max(delay, int(ra)) if ra and ra.isdigit() else delay
@@ -470,6 +486,9 @@ class Run:
                 "seconds": round(time.monotonic() - self.started), "failures": self.failures}
         db = self.dir / "foodscape.sqlite"
         build_db(db, meta, doc, schema, entities, tables, visuals, REPO / "data" / "table-register.csv")
+        _, layer_failures = pull_layers(self.dir, doc, Fetcher(per_host=False), self.man, force=True)
+        self.failures += layer_failures
+        meta["failures"] = self.failures
         json.dump(meta, open(self.dir / "refresh.json", "w"), indent=1)
         log(f"done: {len(tables)} tables, {len(visuals)} visuals, {self.f.count} requests, "
             f"{meta['seconds']}s, {len(self.failures)} failures -> {db}")
@@ -612,6 +631,268 @@ def schema_drift(old, new):
     return drift
 
 
+# --------------------------------------------------------------------------- ArcGIS map layers
+
+def map_layers_in(doc):
+    """{FeatureServer layer URL: {titles, item_ids, pages}} from every ArcGIS map visual's saved web map.
+
+    The map is a JSON string in the visual's objects.mapObject value literal. Walk it for any object
+    with a "url" that is a FeatureServer layer, so layers nested in group layers are found too."""
+    found = {}
+
+    def walk(o, page):
+        if isinstance(o, dict):
+            url = o.get("url")
+            if isinstance(url, str) and re.search(r"/FeatureServer/\d+$", url):
+                rec = found.setdefault(url, {"titles": set(), "item_ids": set(), "pages": set()})
+                if o.get("title"):
+                    rec["titles"].add(o["title"])
+                if o.get("itemId"):
+                    rec["item_ids"].add(o["itemId"])
+                rec["pages"].add(page)
+            for v in o.values():
+                walk(v, page)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, page)
+
+    for _, page in page_visuals(doc):
+        name = page["content"].get("displayName")
+        for vc in page.get("visualContainers", []):
+            for m in ((vc["content"].get("visual") or {}).get("objects") or {}).get("mapObject", []):
+                lit = literal_text(((m.get("properties") or {}).get("value")) or {})
+                if isinstance(lit, str) and lit.startswith("{"):
+                    walk(json.loads(lit), name)
+    return {u: {k: sorted(v) for k, v in r.items()} for u, r in sorted(found.items())}
+
+
+def service_name(url):
+    """The service's name from .../rest/services/<name>/FeatureServer/0, decoded."""
+    return unquote(url.rstrip("/").split("/")[-3])
+
+
+def arcgis_url(url, **params):
+    """The layer URL with its path percent-encoded (names carry en-dashes and parentheses), plus a query."""
+    parts = urlsplit(url)
+    path = quote(unquote(parts.path), safe="/")
+    q = urlencode(params)
+    return f"{parts.scheme}://{parts.netloc}{path}{'?' + q if q else ''}"
+
+
+def arcgis_error(obj):
+    """An ArcGIS JSON error body ({"error": {"code": 499, "message": "Token Required"}}) as text, or None."""
+    err = obj.get("error") if isinstance(obj, dict) else None
+    return f"{err.get('code')} {err.get('message')}" if isinstance(err, dict) else None
+
+
+def needs_token(err):
+    return bool(err) and (err.split(" ", 1)[0] in ("498", "499", "401", "403") or "token" in err.lower())
+
+
+class LayerRun:
+    """Pull every map layer into a run folder: raw gzipped responses + manifest rows, then the SQLite file."""
+
+    def __init__(self, run_dir, fetcher, manifest, force=False):
+        self.dir, self.raw, self.f, self.man, self.force = run_dir, run_dir / "raw", fetcher, manifest, force
+        self.failures = []
+
+    def get(self, url, file):
+        """One GET, reusing a saved 200 response. Returns parsed JSON."""
+        out = self.raw / file
+        if out.exists() and self.man.done(url, self.dir):
+            return load_gz_json(out)
+        status, raw = self.f.fetch(url, headers={"Accept": "application/json"})
+        save_gz(out, raw)
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            obj = {"error": {"code": status, "message": "response was not JSON"}}
+        err = arcgis_error(obj) or (None if status == 200 else f"HTTP {status}")
+        rows = len(obj.get("features", [])) if isinstance(obj, dict) and "features" in obj else ""
+        # An ArcGIS error comes back as HTTP 200; record it as its own code so resume does not reuse it.
+        self.man.add(url, "", f"raw/{file}", "200" if not err else (err.split(" ", 1)[0] or status), rows, raw,
+                     "ERROR " + err if err else "")
+        return obj
+
+    def run(self, layers, previous):
+        """layers: map_layers_in(doc). previous: {url: (last_edit_date, data_last_edit_date)} already stored."""
+        out = []
+        for url, seen in layers.items():
+            rec = {"url": url, "service_name": service_name(url), "dashboard_titles": seen["titles"],
+                   "item_ids": seen["item_ids"], "pages": seen["pages"], "status": None, "reason": None,
+                   "features": []}
+            out.append(rec)
+            base = f"layers/{slug(rec['service_name'])}"
+            log(f"  layer {rec['service_name']}")
+            try:
+                meta = self.get(arcgis_url(url, f="json"), f"{base}/layer.json.gz")
+                err = arcgis_error(meta)
+                if err:
+                    rec["status"], rec["reason"] = ("skipped" if needs_token(err) else "failed"), err
+                    if rec["status"] == "failed":
+                        self.failures.append(f"layer {rec['service_name']}: {err}")
+                    log(f"    {rec['status']}: {err}")
+                    continue
+                edit = meta.get("editingInfo") or {}
+                rec.update({
+                    "layer_name": meta.get("name"), "geometry_type": meta.get("geometryType"),
+                    "object_id_field": meta.get("objectIdField") or next(
+                        (x["name"] for x in meta.get("fields", []) if x.get("type") == "esriFieldTypeOID"), None),
+                    "fields": [{"name": x.get("name"), "alias": x.get("alias"), "type": x.get("type")}
+                               for x in meta.get("fields", [])],
+                    "max_record_count": meta.get("maxRecordCount"),
+                    "supports_pagination": (meta.get("advancedQueryCapabilities") or {}).get("supportsPagination"),
+                    "description": meta.get("description") or None, "copyright_text": meta.get("copyrightText") or None,
+                    "last_edit_date": edit.get("lastEditDate"), "data_last_edit_date": edit.get("dataLastEditDate"),
+                })
+                stamp = (rec["last_edit_date"], rec["data_last_edit_date"])
+                if not self.force and url in previous and previous[url] == stamp and stamp != (None, None):
+                    rec["status"] = "unchanged"
+                    log("    unchanged since the stored copy (lastEditDate); kept")
+                    continue
+                cnt = self.get(arcgis_url(url + "/query", where="1=1", returnCountOnly="true", f="json"),
+                               f"{base}/count.json.gz")
+                err = arcgis_error(cnt)
+                if err or "count" not in cnt:
+                    raise LayerError(err or "no count in the response")
+                rec["count_expected"] = cnt["count"]
+                self.features(rec, url, base)
+                rec["status"] = "ok" if rec["count_match"] else "failed"
+                log(f"    {rec['features_saved']} features vs count {rec['count_expected']}: "
+                    f"{'MATCH' if rec['count_match'] else 'DIFFERENT'}")
+                if not rec["count_match"]:
+                    self.failures.append(f"layer {rec['service_name']}: saved {rec['features_saved']} "
+                                         f"of {rec['count_expected']}")
+            except Unauthorized as e:
+                rec["status"], rec["reason"] = "skipped", f"needs a login or token ({e})"
+                log(f"    skipped: {rec['reason']}")
+            except LayerError as e:
+                rec["status"], rec["reason"] = ("skipped" if needs_token(str(e)) else "failed"), str(e)
+                if rec["status"] == "failed":
+                    self.failures.append(f"layer {rec['service_name']}: {e}")
+                log(f"    {rec['status']}: {e}")
+            rec["fetched_at"] = now_iso()
+        return out
+
+    def features(self, rec, url, base):
+        page_size = int(rec["max_record_count"] or 1000)
+        need = rec["count_expected"]
+        if need > page_size and not rec["supports_pagination"]:
+            raise LayerError(f"{need} features but the layer does not support paging past {page_size}")
+        feats, offset, page = [], 0, 0
+        while offset < need:
+            page += 1
+            params = {"where": "1=1", "outFields": "*", "outSR": "4326", "f": "geojson"}
+            if rec["object_id_field"]:
+                params["orderByFields"] = rec["object_id_field"]
+            if rec["supports_pagination"]:
+                params.update(resultOffset=str(offset), resultRecordCount=str(page_size))
+            gj = self.get(arcgis_url(url + "/query", **params), f"{base}/page-{page:03d}.geojson.gz")
+            err = arcgis_error(gj)
+            if err:
+                raise LayerError(f"page {page}: {err}")
+            got = gj.get("features") or []
+            if not got:
+                break
+            feats.extend(got)
+            offset += len(got)
+            if not rec["supports_pagination"]:
+                break
+        rec["features"] = feats
+        rec["features_saved"] = len(feats)
+        rec["count_match"] = len(feats) == need
+
+
+class LayerError(Exception):
+    pass
+
+
+def bbox(geom):
+    """[min lon, min lat, max lon, max lat] of a GeoJSON geometry, or None."""
+    xs, ys = [], []
+
+    def walk(c):
+        if c and isinstance(c[0], (int, float)):
+            xs.append(c[0])
+            ys.append(c[1])
+        else:
+            for x in c or []:
+                walk(x)
+    walk((geom or {}).get("coordinates"))
+    return [min(xs), min(ys), max(xs), max(ys)] if xs else None
+
+
+def write_layers(path, layers):
+    """(Re)write the map_layers and map_features tables in an existing foodscape.sqlite.
+
+    Layers marked unchanged keep their stored rows."""
+    db = sqlite3.connect(path)
+    db.executescript("""
+      create table if not exists map_layers (url text primary key, service_name text, layer_name text,
+        dashboard_titles text, item_ids text, pages text, geometry_type text, object_id_field text, fields text,
+        max_record_count integer, supports_pagination integer, description text, copyright_text text,
+        last_edit_date integer, data_last_edit_date integer, count_expected integer, features_saved integer,
+        count_match integer, status text, reason text, fetched_at text);
+      create table if not exists map_features (layer_url text, oid integer, properties text, geometry text,
+        min_lon real, min_lat real, max_lon real, max_lat real);
+      create index if not exists map_features_layer on map_features (layer_url);
+    """)
+    for r in layers:
+        if r["status"] == "unchanged":
+            continue
+        db.execute("delete from map_layers where url = ?", (r["url"],))
+        db.execute("delete from map_features where layer_url = ?", (r["url"],))
+        db.execute("insert into map_layers values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            r["url"], r["service_name"], r.get("layer_name"), json.dumps(r["dashboard_titles"]),
+            json.dumps(r["item_ids"]), json.dumps(r["pages"]), r.get("geometry_type"), r.get("object_id_field"),
+            json.dumps(r.get("fields") or []), r.get("max_record_count"),
+            None if r.get("supports_pagination") is None else int(r["supports_pagination"]),
+            r.get("description"), r.get("copyright_text"), r.get("last_edit_date"), r.get("data_last_edit_date"),
+            r.get("count_expected"), r.get("features_saved"),
+            None if r.get("count_match") is None else int(r["count_match"]), r["status"], r.get("reason"),
+            r.get("fetched_at")))
+        oidf = r.get("object_id_field")
+        rows = []
+        for i, ft in enumerate(r["features"]):
+            props = ft.get("properties") or {}
+            geom = ft.get("geometry")
+            b = bbox(geom) or [None] * 4
+            rows.append((r["url"], props.get(oidf, ft.get("id", i)) if oidf else ft.get("id", i),
+                         json.dumps(props), json.dumps(geom) if geom else None, *b))
+        db.executemany("insert into map_features values (?,?,?,?,?,?,?,?)", rows)
+        if r.get("count_match") is not None:
+            db.execute("delete from checks where kind = 'layer_count' and table_name = ?", (r["service_name"],))
+            db.execute("insert into checks values (?,?,?,?,?,?,?,?)", (
+                "layer_count", r["service_name"], None, None, r["count_expected"], r["features_saved"],
+                int(r["count_match"]), "features saved vs the layer's own returnCountOnly count"))
+    db.commit()
+    db.close()
+
+
+def stored_layer_stamps(path):
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        rows = db.execute("select url, last_edit_date, data_last_edit_date from map_layers where status = 'ok'").fetchall()
+        db.close()
+        return {u: (a, b) for u, a, b in rows}
+    except sqlite3.Error:
+        return {}
+
+
+def pull_layers(run_dir, doc, fetcher, manifest, force=False):
+    """Find the layers in doc, pull them, and write them into run_dir/foodscape.sqlite. Returns (records, failures)."""
+    layers = map_layers_in(doc)
+    db = run_dir / "foodscape.sqlite"
+    log(f"map layers: {len(layers)} found in the dashboard's ArcGIS map visuals")
+    lr = LayerRun(run_dir, fetcher, manifest, force)
+    recs = lr.run(layers, {} if force else stored_layer_stamps(db))
+    write_layers(db, recs)
+    for r in recs:
+        log(f"  {r['status']:9} {r['service_name']}: {r.get('features_saved', '-')} features"
+            f"{' (' + r['reason'] + ')' if r.get('reason') else ''}")
+    return recs, lr.failures
+
+
 # --------------------------------------------------------------------------- SQLite
 
 def data_table_names(names):
@@ -710,6 +991,25 @@ def build_db(path, meta, doc, schema, entities, tables, visuals, register_csv):
     tmp.replace(path)
 
 
+def layers_only(root, date, force):
+    root = Path(root).expanduser()
+    runs = sorted(p.parent for p in root.glob("*/foodscape.sqlite"))
+    run_dir = root / date if date else (runs[-1] if runs else None)
+    if not run_dir or not (run_dir / "foodscape.sqlite").exists():
+        log(f"no foodscape.sqlite under {root}{' for ' + date if date else ''}; run a full harvest first")
+        return 1
+    mae = load_gz_json(run_dir / "raw" / "modelsAndExploration.json.gz")
+    doc = json.loads(mae["exploration"]["explorationContent"]["explorationDocument"])
+    log(f"nyc-foodscape map layers {HARVESTER_VERSION} -> {run_dir}")
+    f = Fetcher(per_host=False)
+    man = Manifest(run_dir / "manifest.csv")
+    recs, failures = pull_layers(run_dir, doc, f, man, force)
+    log(f"done: {sum(r['status'] == 'ok' for r in recs)} layers pulled, "
+        f"{sum(r['status'] == 'unchanged' for r in recs)} unchanged, {sum(r['status'] == 'skipped' for r in recs)} "
+        f"skipped, {len(failures)} failures, {f.count} requests")
+    return 5 if failures else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="~/Data/nyc-foodscape", help="root folder; each run writes <out>/<date>/")
@@ -717,8 +1017,12 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true", help="pull even if LastRefreshTime has not moved")
     ap.add_argument("--accept-drift", action="store_true", help="keep going after a schema change")
     ap.add_argument("--check-only", action="store_true", help="only the change check (1 request)")
+    ap.add_argument("--layers-only", action="store_true",
+                    help="only the ArcGIS map layers, into an existing run (newest, or --date)")
     a = ap.parse_args(argv)
     try:
+        if a.layers_only:
+            return layers_only(a.out, a.date if "--date" in (argv or sys.argv) else None, a.force)
         return Run(a.out, a.date, a.force, a.accept_drift, a.check_only).run()
     except Blocked as e:
         log(f"STOP: {e}. A login, CAPTCHA or bot check appeared; not working around it.")

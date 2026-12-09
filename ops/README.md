@@ -22,6 +22,8 @@ Home Assistant report: put the webhook URL, alone on one line, in
 `~/.config/betanyc/foodscape-harvest-ha-webhook.url`. The JSON sent is
 `{"date", "rc", "summary", "job": "foodscape-harvest"}`, the same shape as the MCP refresh job.
 
+The map layers are copied with each full harvest. A layer can change between dashboard refreshes, and the daily job does not check layers on its own yet: refresh them by hand with `python3 -I harvester/harvest.py --layers-only` (it skips any layer whose `lastEditDate` has not moved).
+
 Run it once by hand: `bash ops/foodscape_harvest_cron.sh`. Status: `cat ~/Library/Logs/betanyc-foodscape-harvest.last`.
 
 ## Exit codes

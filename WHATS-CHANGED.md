@@ -7,6 +7,13 @@ This page lists the changes to nyc-foodscape-mcp that a reader would notice: new
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/nyc-foodscape-mcp/issues).
 
+## Unreleased: The dashboard's map layers
+
+- **Tags:** MCP, Data
+- **What changed:** The server now copies the 14 public map layers the dashboard's maps draw, such as community district boundaries, food insecurity by census tract, farmers markets, WIC sites and stores, Shop Healthy stores and food scrap drop-offs. Two new tools list them and return their features. Finding food help in a community district now uses the district's real boundary instead of a distance from its center, and a place's food profile now lists the map features inside it. Every answer from a map layer names the layer and its own link.
+- **MCP version:** [nyc-foodscape-mcp 0.1.0](CHANGELOG.md)
+- **More detail:** [Where the data comes from](DATA-SOURCES.json)
+
 ## Unreleased: A server for the NYC Foodscape Navigator
 
 - **Tags:** MCP, Data

@@ -4,7 +4,8 @@
 import { z } from "zod";
 import { annotateTools, createBetanycTools, errorSummary, FRESHNESS_NOT_FETCHED, toolError } from "./betanyc-tools.js";
 import { clean, quote, resolveDbPath, Store, type Row, type TableInfo } from "./store.js";
-import { findFoodHelp, foodHelpTable, foodProfile, parseDay, parseTime, resolvePlace } from "./place.js";
+import { findFoodHelp, foodHelpTable, foodProfile, mapLayerMatches, parseDay, parseTime, resolvePlace } from "./place.js";
+import { features, findLayer, layerSource, layerTitle, mapLayers } from "./layers.js";
 
 export const PACKAGE_VERSION = "0.1.0";
 export const REPO_URL = "https://github.com/BetaNYC/nyc-foodscape-mcp";
@@ -64,6 +65,17 @@ const SCHEMAS = {
     radius_miles: z.number().min(0.1).max(5).optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }).strict(),
+  list_map_layers: z.object({}).strict(),
+  get_map_layer: z.object({
+    layer: str,
+    filters: z.array(z.object({
+      field: str,
+      op: z.enum(["=", "!=", "<", "<=", ">", ">=", "contains", "in"]).optional(),
+      value: z.union([z.string().max(300), z.number(), z.boolean(), z.array(z.union([z.string().max(300), z.number()])).max(200)]),
+    }).strict()).max(20).optional(),
+    limit: z.number().int().min(1).max(500).optional(),
+    include_geometry: z.boolean().optional(),
+  }).strict(),
 } as const;
 type ToolName = keyof typeof SCHEMAS;
 
@@ -121,6 +133,20 @@ const OWN_TOOLS = [
       radius_miles: { type: "number", minimum: 0.1, maximum: 5, description: "For a neighborhood or district: how far from its center point. Default 1." },
       limit: I("Most sites. Default 25.", 1, 100),
     }, ["place"]) },
+  { name: "list_map_layers", title: "List the dashboard's map layers",
+    description: "The public ArcGIS map layers the dashboard's maps draw (boundaries, food insecurity by census tract, SNAP by district, farmers markets, WIC sites and stores, Shop Healthy stores, food scrap drop-offs, food help programs and more): each layer's name, the pages that show it, its fields, how many features BetaNYC copied, and its own ArcGIS link.",
+    inputSchema: obj({}) },
+  { name: "get_map_layer", title: "Features from one map layer",
+    description: "Features from one map layer, as rows of their fields, with optional filters (=, !=, <, <=, >, >=, contains, in; text comparison ignores case). Shapes are left out unless include_geometry is true, then each feature carries its GeoJSON geometry (longitude, latitude).",
+    inputSchema: obj({
+      layer: S("Layer name, service name or part of either, from list_map_layers."),
+      filters: { type: "array", description: "All must match.", items: obj({
+        field: S("Field name, from list_map_layers."),
+        op: { type: "string", enum: ["=", "!=", "<", "<=", ">", ">=", "contains", "in"], description: "Default =." },
+        value: { description: "A value, or a list of values for \"in\"." } }, ["field", "value"]) },
+      limit: I("Most features. Default 50.", 1, 500),
+      include_geometry: { type: "boolean", description: "Include each feature's GeoJSON geometry. Default false." },
+    }, ["layer"]) },
 ];
 
 // --------------------------------------------------------------------------- shared tools
@@ -134,6 +160,12 @@ const betanyc = createBetanycTools({
   freshness: {
     // The dashboard's own LastRefreshTime, as recorded in the harvested file.
     foodscape_refresh: () => (getStore()?.refreshedIso() ?? FRESHNESS_NOT_FETCHED),
+    // When BetaNYC last copied the map layers (the newest layer's fetched_at).
+    map_layers_copied: () => {
+      const s = getStore();
+      const dates = s ? mapLayers(s).map((l) => l.fetched_at).filter((x): x is string => !!x).sort() : [];
+      return dates.at(-1) ?? null;
+    },
   },
 });
 
@@ -314,10 +346,13 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
     const r = resolvePlace(s, a.place);
     if ("error" in r) return toolError(r.error + (r.candidates ? `\n${r.candidates.join("\n")}` : "")) as Result;
     const { tables, used } = foodProfile(s, r.place, a.rows_per_table ?? 3);
+    const maps = mapLayerMatches(s, r.place, a.rows_per_table ?? 3);
     return ok({ place: r.place.label, kind: r.place.kind, tables_with_rows: tables.length, tables,
                 ...(tables.length ? {} : { note: "No table in the dashboard has rows for this place at this level. Try its borough." }),
                 coverage: "Only tables with a column for this kind of place are searched; tables that report only citywide numbers are not included.",
-                source: s.source(used, `rows for one place picked out of several tables and shown together`) });
+                ...(maps.layers.length ? { map_layers: maps.layers, map_layers_matched_by: maps.how } : {}),
+                source: s.source(used, `rows for one place picked out of several tables and shown together`),
+                ...(maps.used.length ? { map_layer_source: layerSource(s, maps.used, "map features picked by whether they fall inside the place's boundary, using BetaNYC's point-in-polygon check") } : {}) });
   },
 
   find_food_help(s, a: { place: string; day?: string; time?: string; service?: string; radius_miles?: number; limit?: number }) {
@@ -336,9 +371,51 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
     return ok({ place: r.place.label, searched: out.how, ...(a.day ? { day: a.day } : {}), ...(a.time ? { time: a.time } : {}),
                 sites_found: out.total, sites: out.sites,
                 call_ahead: "Hours change. Call the site before going, or check the City's live list at https://foodhelp.nyc.gov/ or call 311.",
-                source: s.source([t.name], "sites picked by place, day and time, and hours rewritten as plain times") });
+                source: s.source([t.name], "sites picked by place, day and time, and hours rewritten as plain times"),
+                ...(out.boundaryLayer ? { boundary_source: layerSource(s, [out.boundaryLayer], "sites picked by whether they fall inside this boundary, using BetaNYC's point-in-polygon check") } : {}) });
+  },
+
+  list_map_layers(s) {
+    const layers = mapLayers(s);
+    if (!layers.length) return toolError("This data file has no map layers. Re-run the harvester with --layers-only.") as Result;
+    return ok({ count: layers.length, layers: layers.map((l) => ({
+      name: layerTitle(l), service_name: l.service_name, other_titles_in_dashboard: l.dashboard_titles.slice(1),
+      dashboard_pages: l.pages, geometry: l.geometry_type?.replace("esriGeometry", "").toLowerCase() ?? null,
+      fields: l.fields.map((f) => f.name), features: l.features_saved, count_check: l.count_match === null ? null : !!l.count_match,
+      status: l.status, ...(l.reason ? { reason: l.reason } : {}), url: l.url, fetched_at: l.fetched_at })),
+      note: "These layers are read by the dashboard's ArcGIS maps straight from ArcGIS; they are not in the dashboard's data model.",
+      source: layerSource(s, layers) });
+  },
+
+  get_map_layer(s, a: { layer: string; filters?: { field: string; op?: string; value: unknown }[]; limit?: number; include_geometry?: boolean }) {
+    const found = findLayer(s, a.layer);
+    if ("error" in found) return toolError(found.error) as Result;
+    const l = found.layer;
+    if (l.status !== "ok") return toolError(`BetaNYC did not copy "${layerTitle(l)}": ${l.status}${l.reason ? ` (${l.reason})` : ""}.`) as Result;
+    const names = new Set(l.fields.map((f) => f.name));
+    for (const f of a.filters ?? []) {
+      if (!names.has(f.field)) return toolError(`"${layerTitle(l)}" has no field "${f.field}". Its fields: ${[...names].join(", ")}`) as Result;
+    }
+    const hits = features(s, l, { geometry: !!a.include_geometry }).filter((x) => (a.filters ?? []).every((f) => test(x.properties[f.field], f.op ?? "=", f.value)));
+    const limit = a.limit ?? 50;
+    return ok({ layer: layerTitle(l), service_name: l.service_name, matching_features: hits.length, returned: Math.min(limit, hits.length),
+                features: hits.slice(0, limit).map((x) => ({ ...x.properties, ...(a.include_geometry ? { geometry: x.geometry } : {}) })),
+                ...(a.include_geometry ? { geometry_note: "GeoJSON, longitude then latitude (WGS84)." } : {}),
+                source: layerSource(s, [l], a.filters?.length ? "features filtered for this question" : undefined) });
   },
 };
+
+/** One filter on one feature field. Text compares without case. */
+function test(v: unknown, op: string, want: unknown): boolean {
+  const low = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : x);
+  if (op === "in") return (Array.isArray(want) ? want : [want]).some((w) => low(v) === low(w) || String(low(v)) === String(low(w)));
+  if (op === "contains") return String(v ?? "").toLowerCase().includes(String(want).toLowerCase());
+  if (op === "=") return low(v) === low(want) || (v !== null && String(low(v)) === String(low(want)));
+  if (op === "!=") return !test(v, "=", want);
+  if (v === null || v === undefined) return false;
+  const [x, y] = typeof want === "number" ? [Number(v), want] : [v as any, want as any];
+  return op === "<" ? x < y : op === "<=" ? x <= y : op === ">" ? x > y : x >= y;
+}
 
 // --------------------------------------------------------------------------- helpers
 

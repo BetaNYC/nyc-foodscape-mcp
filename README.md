@@ -1,6 +1,6 @@
 # nyc-foodscape-mcp
 
-An MCP server for the **NYC Foodscape Navigator**, the NYC Mayor's Office of Food Policy's public food dashboard. It lets AI assistants answer questions about the dashboard's pages and charts, every table behind them, what the data says about one neighborhood, community district or borough, and which food pantries and soup kitchens are open near a place on a given day.
+An MCP server for the **NYC Foodscape Navigator**, the NYC Mayor's Office of Food Policy's public food dashboard. It lets AI assistants answer questions about the dashboard's pages and charts, every table behind them, what the data says about one neighborhood, community district or borough, the public map layers its maps draw, and which food pantries and soup kitchens are open near a place on a given day.
 
 Built by [BetaNYC](https://beta.nyc). It is not an official City service. [What's changed](WHATS-CHANGED.md) · [Where the data comes from](DATA-SOURCES.json)
 
@@ -9,9 +9,10 @@ Built by [BetaNYC](https://beta.nyc). It is not an official City service. [What'
 ## How it works
 
 1. **A harvester** (`harvester/harvest.py`, Python standard library only) checks once a day whether the dashboard was refreshed. Only when it was, it copies every table and re-runs every chart's query through the same public calls a visitor's browser makes: one request at a time, at least 2.5 seconds apart, with a User-Agent that names BetaNYC and this repo. It writes one SQLite file per refresh, plus the raw responses (gzipped) and a manifest. It checks each table's row count against the dashboard's own count, and stops if the dashboard's tables or columns change shape.
+   The dashboard's maps also read 14 public ArcGIS map layers (boundaries, food insecurity by census tract, farmers markets, WIC sites and more) straight from ArcGIS, outside its data model. The harvester finds their links in the dashboard's own saved layout and copies every feature through Esri's documented ArcGIS REST API, at the same pace, checking the count against each layer's own. A layer that asks for a login or token is skipped and recorded. `--layers-only` refreshes just the layers into an existing run.
 2. **The server** reads that SQLite file only. **It never contacts the dashboard while answering a question.**
 
-Every answer names the NYC Mayor's Office of Food Policy and the NYC Foodscape Navigator, the date the dashboard was refreshed, a link to it, and where each table first came from (BetaNYC's register of the dashboard's tables, `data/table-register.csv`). When a tool filters, combines or reshapes the data, the answer says "BetaNYC modified this data" and how.
+Every answer names the NYC Mayor's Office of Food Policy and the NYC Foodscape Navigator, the date the dashboard was refreshed, a link to it, and where each table first came from (BetaNYC's register of the dashboard's tables, `data/table-register.csv`). When a tool filters, combines or reshapes the data, the answer says "BetaNYC modified this data" and how. Answers from a map layer name the layer, its own ArcGIS link, that it is as used in the NYC Foodscape Navigator, and the date BetaNYC copied it.
 
 ## Tools
 
@@ -24,8 +25,10 @@ Every answer names the NYC Mayor's Office of Food Policy and the NYC Foodscape N
 | `describe_table` | One table's columns, measures, row-count check, source and sample rows |
 | `query_table` | Rows from any table, with filters, columns, sort, limit and offset |
 | `source_of` | The original publisher and dataset of a table or chart |
-| `food_profile` | Everything the tables say about a borough, community district, neighborhood (shown with its borough) or ZIP code |
-| `find_food_help` | Food pantries and soup kitchens in a borough or ZIP, or near a neighborhood or district, open on a day and time |
+| `food_profile` | Everything the tables say about a borough, community district, neighborhood (shown with its borough) or ZIP code, plus the map features inside it (by its real boundary) |
+| `find_food_help` | Food pantries and soup kitchens in a borough or ZIP, inside a community district's boundary, or near a neighborhood, open on a day and time |
+| `list_map_layers` | The dashboard's map layers: name, pages, fields, features copied, and each layer's own ArcGIS link |
+| `get_map_layer` | Features from one map layer, with filters; shapes as GeoJSON when asked |
 | `about_data`, `whats_changed`, `about_betanyc` | Where the data comes from, what changed in this server, and who built it |
 
 ## Try it
@@ -42,6 +45,7 @@ Get a data file. Either harvest one yourself (it takes a while and is gentle on 
 
 ```bash
 npm run harvest -- --out ~/Data/nyc-foodscape
+npm run harvest -- --out ~/Data/nyc-foodscape --layers-only   # only the map layers, into the newest run
 ```
 
 or point the server at a file someone already harvested. Then add the server to an MCP client. For a command-line client that takes `mcp add`:
@@ -72,6 +76,8 @@ Without `--db`, the server uses `FOODSCAPE_DB`, then the newest `~/Data/nyc-food
 3. "Which food pantries near Bronx Community District 1 are open on Saturday at 10 AM?" (`find_food_help`)
 4. "Which SNAP tables in the dashboard are not published anywhere else, and where does the SNAP monthly table come from?" (`list_tables`, `source_of`)
 5. "Show me the Farmers Markets table for Brooklyn, and describe its columns." (`describe_table`, `query_table`)
+6. "Which map layers does the dashboard draw, and which WIC program sites are in Queens?" (`list_map_layers`, `get_map_layer`)
+7. "Which farmers markets and WIC-authorized stores are inside Brooklyn Community District 2?" (`food_profile`)
 
 ## Development
 

@@ -19,7 +19,7 @@ test("every tool is annotated read-only and the list has the planned tools", () 
   assertEveryToolAnnotated(TOOLS);
   const names = TOOLS.map((t) => t.name).sort();
   for (const n of ["list_pages", "get_page", "get_visual", "list_tables", "describe_table", "query_table", "source_of",
-                   "food_profile", "find_food_help", "about_data", "whats_changed", "about_betanyc"]) {
+                   "food_profile", "find_food_help", "list_map_layers", "get_map_layer", "about_data", "whats_changed", "about_betanyc"]) {
     assert.ok(names.includes(n), n);
   }
 });
@@ -106,6 +106,61 @@ test("find_food_help filters by place, day and time", async () => {
   const near = (await call("find_food_help", { place: "BK0202", radius_miles: 2 })).json;
   assert.ok(near.sites.every((x) => typeof x.distance_miles === "number"));
   assert.equal((await call("find_food_help", { place: "Brooklyn", time: "5 PM" })).r.isError, true);
+});
+
+test("list_map_layers names each layer's own URL, as used in the dashboard", async () => {
+  const { json } = await call("list_map_layers");
+  assert.equal(json.count, 3);
+  const cd = json.layers.find((l) => l.service_name === "Example_Community_Districts");
+  assert.equal(cd.features, 2);
+  assert.equal(cd.count_check, true);
+  assert.match(json.source.text, /ArcGIS layer Example_Markets\), https:\/\/services\.example\.com\/.*Example_Markets\/FeatureServer\/0, as used in NYC Mayor's Office of Food Policy, NYC Foodscape Navigator\. BetaNYC copied it on 2026-01-03/);
+});
+
+test("get_map_layer filters, leaves geometry out by default, and gives GeoJSON when asked", async () => {
+  const all = (await call("get_map_layer", { layer: "example markets" })).json;
+  assert.equal(all.matching_features, 2);
+  assert.ok(!("geometry" in all.features[0]));
+  assert.doesNotMatch(all.source.text, /modified/);
+  const f = (await call("get_map_layer", { layer: "Example_Markets", filters: [{ field: "Borough", value: "brooklyn" }], include_geometry: true })).json;
+  assert.deepEqual(f.features.map((x) => x.Name), ["Example Market Inside"]);
+  assert.deepEqual(f.features[0].geometry, { type: "Point", coordinates: [-73.98, 40.685] });
+  assert.match(f.source.text, /BetaNYC modified this data/);
+  const tr = (await call("get_map_layer", { layer: "Example_Tracts", filters: [{ field: "Rate", op: ">", value: 0.25 }] })).json;
+  assert.deepEqual(tr.features.map((x) => x.GEOID), ["36005000200"]);
+  assert.equal((await call("get_map_layer", { layer: "Example_Markets", filters: [{ field: "nope", value: 1 }] })).r.isError, true);
+  assert.equal((await call("get_map_layer", { layer: "Atlantis" })).r.isError, true);
+});
+
+test("point-in-polygon: edges, holes and multipolygons", async () => {
+  const { pointInGeometry, representativePoint } = await import("../dist/layers.js");
+  const sq = { type: "Polygon", coordinates: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]], [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]] };
+  assert.equal(pointInGeometry([1, 1], sq), true);
+  assert.equal(pointInGeometry([5, 5], sq), false, "inside the hole");
+  assert.equal(pointInGeometry([11, 1], sq), false);
+  assert.equal(pointInGeometry([21, 1], { type: "MultiPolygon", coordinates: [sq.coordinates, [[[20, 0], [22, 0], [22, 2], [20, 0]]]] }), true);
+  assert.equal(pointInGeometry([1, 1], null), false);
+  assert.deepEqual(representativePoint({ type: "Polygon", coordinates: [[[0, 0], [2, 0], [2, 2], [0, 2]]] }), [1, 1]);
+});
+
+test("find_food_help uses the district's real boundary, not a radius", async () => {
+  const { json } = await call("find_food_help", { place: "BK02", radius_miles: 5 });
+  assert.deepEqual(json.sites.map((x) => x.name), ["Example Kitchen Two"]);
+  assert.match(json.searched, /inside the boundary of Brooklyn Community District 2/);
+  assert.match(json.boundary_source.text, /Example_Community_Districts\/FeatureServer\/0, as used in NYC Mayor's Office of Food Policy/);
+  assert.match(json.boundary_source.text, /BetaNYC modified this data/);
+});
+
+test("food_profile adds map features inside the place", async () => {
+  const cd = (await call("food_profile", { place: "BK02" })).json;
+  const markets = cd.map_layers.find((l) => l.service_name === "Example_Markets");
+  assert.deepEqual(markets.features.map((x) => x.Name), ["Example Market Inside"]);
+  assert.deepEqual(cd.map_layers.find((l) => l.service_name === "Example_Tracts").features.map((x) => x.GEOID), ["36047000100"]);
+  assert.ok(cd.source.text.startsWith(SOURCE));
+  assert.match(cd.map_layer_source.text, /ArcGIS layer Example_Markets/);
+  // A neighborhood has no boundary layer: areas containing its center point.
+  const nta = (await call("food_profile", { place: "BX0101" })).json;
+  assert.match(nta.map_layers_matched_by, /contain Mott Haven-Port Morris \(Bronx\)'s center point/);
 });
 
 test("time parsing", () => {

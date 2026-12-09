@@ -182,6 +182,117 @@ def write_fixture(path):
     schema = {"schemas": [{"schema": {"Entities": []}}]}
     path.parent.mkdir(parents=True, exist_ok=True)
     h.build_db(path, meta, doc, schema, [], tables, visuals, REPO / "data" / "table-register.csv")
+    h.write_layers(path, fixture_layers())
+
+
+def square(x0, y0, x1, y1):
+    return {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]}
+
+
+def fixture_layers():
+    """Three made-up map layers in the harvester's real shape: a community district boundary that holds one
+    Brooklyn food help site but not the other, a point layer and a census-tract-like area layer."""
+    def layer(name, gtype, fields, feats):
+        return {"url": f"https://services.example.com/x/arcgis/rest/services/{name}/FeatureServer/0", "service_name": name,
+                "layer_name": name, "dashboard_titles": [name.replace("_", " ")], "item_ids": [], "pages": ["Food Assistance"],
+                "geometry_type": gtype, "object_id_field": "OBJECTID",
+                "fields": [{"name": f, "alias": f, "type": "esriFieldTypeString"} for f in ["OBJECTID"] + fields],
+                "max_record_count": 2000, "supports_pagination": True, "last_edit_date": 1, "data_last_edit_date": 1,
+                "count_expected": len(feats), "features_saved": len(feats), "count_match": True, "status": "ok",
+                "fetched_at": "2026-01-03T00:00:00-05:00",
+                "features": [{"type": "Feature", "properties": dict(p, OBJECTID=i + 1), "geometry": g}
+                             for i, (p, g) in enumerate(feats)]}
+    return [
+        layer("Example_Community_Districts", "esriGeometryPolygon", ["BoroCD"], [
+            ({"BoroCD": 302}, square(-73.99, 40.68, -73.975, 40.695)),
+            ({"BoroCD": 201}, square(-73.93, 40.80, -73.91, 40.82))]),
+        layer("Example_Markets", "esriGeometryPoint", ["Name", "Borough"], [
+            ({"Name": "Example Market Inside", "Borough": "Brooklyn"}, {"type": "Point", "coordinates": [-73.98, 40.685]}),
+            ({"Name": "Example Market Outside", "Borough": "Queens"}, {"type": "Point", "coordinates": [-73.90, 40.75]})]),
+        layer("Example_Tracts", "esriGeometryPolygon", ["GEOID", "Rate"], [
+            ({"GEOID": "36047000100", "Rate": 0.2}, square(-73.985, 40.685, -73.98, 40.69)),
+            ({"GEOID": "36005000200", "Rate": 0.3}, square(-73.925, 40.805, -73.92, 40.81))]),
+    ]
+
+
+class MapLayers(unittest.TestCase):
+    MAP = json.dumps({"map": {"itemData": {"operationalLayers": [
+        {"title": "Markets", "itemId": "abc", "url": "https://s.example.com/a/arcgis/rest/services/M_\u2013_X_(V)/FeatureServer/0"},
+        {"title": "Group", "layers": [{"title": "Lines", "url": "https://s.example.com/a/arcgis/rest/services/L/FeatureServer/0"}]},
+        {"title": "Not a layer", "url": "https://s.example.com/a/arcgis/rest/services/L/MapServer"}]}}})
+
+    def doc(self):
+        lit = "'" + self.MAP.replace("'", "''") + "'"
+        vc = {"content": {"name": "m1", "visual": {"visualType": "azureMap", "objects": {
+            "mapObject": [{"properties": {"value": {"expr": {"Literal": {"Value": lit}}}}}]}}}}
+        return {"pages": {"pagesMetadata": {"content": {"pageOrder": ["p"]}},
+                          "pages": [{"content": {"name": "p", "displayName": "WIC"}, "visualContainers": [vc]}]}}
+
+    def test_found_in_layout_including_groups(self):
+        found = h.map_layers_in(self.doc())
+        self.assertEqual(len(found), 2)
+        m = found["https://s.example.com/a/arcgis/rest/services/M_\u2013_X_(V)/FeatureServer/0"]
+        self.assertEqual(m, {"titles": ["Markets"], "item_ids": ["abc"], "pages": ["WIC"]})
+
+    def test_url_encoding(self):
+        u = "https://s.example.com/a/arcgis/rest/services/M_\u2013_X_(V)/FeatureServer/0"
+        self.assertEqual(h.service_name(u), "M_\u2013_X_(V)")
+        self.assertEqual(h.arcgis_url(u + "/query", where="1=1", f="geojson"),
+                         "https://s.example.com/a/arcgis/rest/services/M_%E2%80%93_X_%28V%29/FeatureServer/0/query?where=1%3D1&f=geojson")
+        self.assertEqual(h.arcgis_url(h.arcgis_url(u)), h.arcgis_url(u))  # encoding twice changes nothing
+
+    def run_layers(self, responses):
+        class FakeFetcher:
+            def __init__(self):
+                self.urls, self.count = [], 0
+
+            def fetch(self, url, headers=None):
+                self.urls.append(url)
+                for key, body in responses:
+                    if key in url:
+                        if isinstance(body, Exception):
+                            raise body
+                        return 200, json.dumps(body).encode()
+                raise AssertionError(url)
+        with tempfile.TemporaryDirectory() as d:
+            f = FakeFetcher()
+            man = h.Manifest(Path(d) / "manifest.csv")
+            try:
+                recs = h.LayerRun(Path(d), f, man).run(h.map_layers_in(self.doc()), {})
+            finally:
+                man.f.close()
+            return recs, f.urls
+
+    def test_pages_and_count_check(self):
+        meta = {"name": "M", "geometryType": "esriGeometryPoint", "objectIdField": "OBJECTID", "maxRecordCount": 2,
+                "advancedQueryCapabilities": {"supportsPagination": True}, "fields": [{"name": "OBJECTID"}],
+                "editingInfo": {"lastEditDate": 5, "dataLastEditDate": 4}}
+        pt = lambda i: {"type": "Feature", "properties": {"OBJECTID": i}, "geometry": {"type": "Point", "coordinates": [0, 0]}}
+        recs, urls = self.run_layers([
+            ("M_%E2%80%93_X_%28V%29/FeatureServer/0?f=json", meta),
+            ("M_%E2%80%93_X_%28V%29/FeatureServer/0/query?where=1%3D1&returnCountOnly", {"count": 3}),
+            ("resultOffset=0", {"type": "FeatureCollection", "features": [pt(1), pt(2)]}),
+            ("resultOffset=2", {"type": "FeatureCollection", "features": [pt(3)]}),
+            ("services/L/FeatureServer/0?f=json", {"error": {"code": 499, "message": "Token Required"}}),
+        ])
+        lines, m = recs  # sorted by URL
+        self.assertEqual((m["status"], m["features_saved"], m["count_match"], m["last_edit_date"]), ("ok", 3, True, 5))
+        self.assertIn("orderByFields=OBJECTID", urls[3])
+        self.assertIn("outSR=4326", urls[3])
+        self.assertEqual(lines["status"], "skipped")
+        self.assertIn("Token Required", lines["reason"])
+
+    def test_http_401_is_skipped_not_fatal(self):
+        recs, _ = self.run_layers([("f=json", h.Unauthorized("HTTP 401"))])
+        self.assertEqual([r["status"] for r in recs], ["skipped", "skipped"])
+
+    def test_bot_check_stops(self):
+        with self.assertRaises(h.Blocked):
+            self.run_layers([("f=json", h.Blocked("bot check"))])
+
+    def test_bbox(self):
+        self.assertEqual(h.bbox(square(1, 2, 3, 4)), [1, 2, 3, 4])
+        self.assertIsNone(h.bbox(None))
 
 
 class BuildDb(unittest.TestCase):
@@ -196,6 +307,9 @@ class BuildDb(unittest.TestCase):
             self.assertEqual(json.loads(db.execute("select pages from tables where name='S - SNAP by District'").fetchone()[0]),
                              ["Food Assistance"])
             self.assertIsNone(db.execute("select sqlite_name from tables where name='Helper Labels'").fetchone()[0])
+            self.assertEqual(db.execute("select count(*) from map_layers").fetchone()[0], 3)
+            self.assertEqual(db.execute("select count(*) from map_features").fetchone()[0], 6)
+            self.assertEqual(db.execute("select count(*) from checks where kind='layer_count' and ok=1").fetchone()[0], 3)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 // Places (borough, community district, neighborhood, ZIP) and the two place tools.
 // Neighborhoods (NTAs) are always shown with their borough.
 import { clean, type Row, type Store, type TableInfo } from "./store.js";
+import { features, geometryBbox, layerTitle, mapLayers, pointInGeometry, representativePoint,
+         type Geometry, type MapLayer } from "./layers.js";
 
 export const BOROUGHS = [
   { name: "Manhattan", code: 1, abbr: "MN", aliases: ["manhattan", "mn", "newyork", "newyorkcounty"] },
@@ -213,6 +215,62 @@ export function centroid(store: Store, place: Place): [number, number] | null {
   return null;
 }
 
+// --------------------------------------------------------------------------- map layer boundaries
+
+/** A place's real edges from the dashboard's map layers: community district (or, failing that, its CDTA) or borough. */
+export function placeBoundary(store: Store, place: Place): { geometry: Geometry; layer: MapLayer } | null {
+  const ok = mapLayers(store).filter((l) => l.status === "ok" && /Polygon/.test(l.geometry_type ?? ""));
+  const has = (l: MapLayer, f: string) => l.fields.some((x) => x.name === f);
+  const pick = (layer: MapLayer | undefined, match: (p: Row) => boolean) => {
+    if (!layer) return null;
+    const f = features(store, layer, { geometry: true }).find((x) => match(x.properties));
+    return f?.geometry ? { geometry: f.geometry, layer } : null;
+  };
+  if (place.kind === "cd") {
+    const code = place.borough.code * 100 + place.district;
+    const cdta = `${place.borough.abbr}${String(place.district).padStart(2, "0")}`;
+    return pick(ok.find((l) => has(l, "BoroCD")), (p) => Number(p.BoroCD) === code) ??
+      pick(ok.find((l) => has(l, "CDTA2020")), (p) => String(p.CDTA2020).toUpperCase() === cdta);
+  }
+  if (place.kind === "borough") {
+    return pick(ok.find((l) => has(l, "BoroCode") && !has(l, "CDTA2020")), (p) => Number(p.BoroCode) === place.borough.code);
+  }
+  return null;
+}
+
+/**
+ * Map layer features in a place. With a boundary (district, borough): points inside it, and polygons
+ * whose representative point is inside it. Without one (neighborhood): polygons containing its center point.
+ */
+export function mapLayerMatches(store: Store, place: Place, perLayer: number) {
+  const boundary = placeBoundary(store, place);
+  const center = boundary ? null : centroid(store, place);
+  if (!boundary && !center) return { boundary: null, how: null, layers: [] as Row[], used: [] as MapLayer[] };
+  const pt: [number, number] | null = center ? [center[1], center[0]] : null; // centroid is [lat, lon]
+  const box = boundary ? geometryBbox(boundary.geometry) : [pt![0], pt![1], pt![0], pt![1]] as [number, number, number, number];
+  const out: Row[] = [];
+  const used: MapLayer[] = boundary ? [boundary.layer] : [];
+  for (const l of mapLayers(store)) {
+    if (l.status !== "ok" || l.url === boundary?.layer.url) continue;
+    const polygon = /Polygon/.test(l.geometry_type ?? "");
+    if (!boundary && !polygon) continue;
+    const hits = features(store, l, { geometry: true, bbox: box ?? undefined }).filter((f) => {
+      if (!boundary) return pointInGeometry(pt!, f.geometry ?? null);
+      const rp = representativePoint(f.geometry ?? null);
+      return !!rp && pointInGeometry(rp, boundary.geometry);
+    });
+    if (!hits.length) continue;
+    used.push(l);
+    out.push({ layer: layerTitle(l), service_name: l.service_name, dashboard_pages: l.pages,
+               geometry: polygon ? "areas" : "points", matching_features: hits.length,
+               features: hits.slice(0, perLayer).map((f) => clean(f.properties)) });
+  }
+  const how = boundary
+    ? `points inside ${place.label}'s boundary (from the map layer ${boundary.layer.service_name}), and areas whose middle point is inside it`
+    : `areas that contain ${place.label}'s center point`;
+  return { boundary, how, layers: out, used };
+}
+
 export function foodHelpTable(store: Store): TableInfo | undefined {
   return store.table("D - CFC_FoodHelp_Sites") ??
     store.tables.find((t) => t.sqlite_name && ["program", "fp_mon", "lat", "lon"].every((c) => t.columns.some((x) => x.name === c)));
@@ -223,12 +281,19 @@ export function findFoodHelp(store: Store, t: TableInfo, place: Place,
   let center: [number, number] | null = null;
   let match: (r: Row) => boolean;
   let how: string;
+  let boundary: ReturnType<typeof placeBoundary> = null;
   if (place.kind === "borough") {
     match = (r) => [r.distboro, r.Borough].some((v) => (place.borough.aliases as readonly string[]).includes(norm(v)));
     how = `sites whose address is in ${place.borough.name}`;
   } else if (place.kind === "zip") {
     match = (r) => norm(r.distzip).slice(0, 5) === place.zip;
     how = `sites whose address is in ZIP code ${place.zip}`;
+  } else if ((boundary = placeBoundary(store, place))) {
+    const g = boundary.geometry;
+    center = centroid(store, place);
+    match = (r) => Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lon)) && pointInGeometry([Number(r.lon), Number(r.lat)], g);
+    how = `sites inside the boundary of ${place.label} (from the map layer ${boundary.layer.service_name})` +
+      (center ? "; distance is from its center point" : "");
   } else {
     center = centroid(store, place);
     if (!center) return { error: `The dashboard's data has no center point for ${place.label}, so distance cannot be measured. Try its borough or a ZIP code.` };
@@ -270,5 +335,5 @@ export function findFoodHelp(store: Store, t: TableInfo, place: Place,
     });
   }
   if (center) sites.sort((a, b) => (a.distance_miles ?? 1e9) - (b.distance_miles ?? 1e9));
-  return { how, total: sites.length, sites: sites.slice(0, opts.limit) };
+  return { how, total: sites.length, sites: sites.slice(0, opts.limit), boundaryLayer: boundary?.layer ?? null };
 }
