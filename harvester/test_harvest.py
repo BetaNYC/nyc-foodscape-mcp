@@ -192,8 +192,9 @@ def square(x0, y0, x1, y1):
 def fixture_layers():
     """Three made-up map layers in the harvester's real shape: a community district boundary that holds one
     Brooklyn food help site but not the other, a point layer and a census-tract-like area layer."""
-    def layer(name, gtype, fields, feats):
-        return {"url": f"https://services.example.com/x/arcgis/rest/services/{name}/FeatureServer/0", "service_name": name,
+    def layer(name, gtype, fields, feats, path=None):
+        # path: the URL's service segment when it differs, e.g. with an en dash as real ArcGIS names have
+        return {"url": f"https://services.example.com/x/arcgis/rest/services/{path or name}/FeatureServer/0", "service_name": name,
                 "layer_name": name, "dashboard_titles": [name.replace("_", " ")], "item_ids": [], "pages": ["Food Assistance"],
                 "geometry_type": gtype, "object_id_field": "OBJECTID",
                 "fields": [{"name": f, "alias": f, "type": "esriFieldTypeString"} for f in ["OBJECTID"] + fields],
@@ -208,7 +209,8 @@ def fixture_layers():
             ({"BoroCD": 201}, square(-73.93, 40.80, -73.91, 40.82))]),
         layer("Example_Markets", "esriGeometryPoint", ["Name", "Borough"], [
             ({"Name": "Example Market Inside", "Borough": "Brooklyn"}, {"type": "Point", "coordinates": [-73.98, 40.685]}),
-            ({"Name": "Example Market Outside", "Borough": "Queens"}, {"type": "Point", "coordinates": [-73.90, 40.75]})]),
+            ({"Name": "Example Market Outside", "Borough": "Queens"}, {"type": "Point", "coordinates": [-73.90, 40.75]})],
+              path="Example_Markets_\u2013_NYC"),
         layer("Example_Tracts", "esriGeometryPolygon", ["GEOID", "Rate"], [
             ({"GEOID": "36047000100", "Rate": 0.2}, square(-73.985, 40.685, -73.98, 40.69)),
             ({"GEOID": "36005000200", "Rate": 0.3}, square(-73.925, 40.805, -73.92, 40.81))]),

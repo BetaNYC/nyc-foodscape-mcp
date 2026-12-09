@@ -114,7 +114,7 @@ test("list_map_layers names each layer's own URL, as used in the dashboard", asy
   const cd = json.layers.find((l) => l.service_name === "Example_Community_Districts");
   assert.equal(cd.features, 2);
   assert.equal(cd.count_check, true);
-  assert.match(json.source.text, /ArcGIS layer Example_Markets\), https:\/\/services\.example\.com\/.*Example_Markets\/FeatureServer\/0, as used in NYC Mayor's Office of Food Policy, NYC Foodscape Navigator\. BetaNYC copied it on 2026-01-03/);
+  assert.match(json.source.text, /ArcGIS layer Example_Markets\), https:\/\/services\.example\.com\/.*Example_Markets_%E2%80%93_NYC\/FeatureServer\/0, as used in NYC Mayor's Office of Food Policy, NYC Foodscape Navigator\. BetaNYC copied it on 2026-01-03/);
 });
 
 test("get_map_layer filters, leaves geometry out by default, and gives GeoJSON when asked", async () => {

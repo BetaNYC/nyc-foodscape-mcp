@@ -124,7 +124,7 @@ const OWN_TOOLS = [
     inputSchema: obj({ place: S("A borough (\"Bronx\"), community district (\"Bronx 1\", \"BX01\", \"201\"), neighborhood name or NTA code (\"BX0101\"), or ZIP code."),
                        rows_per_table: I("Rows per table. Default 3.", 1, 50) }, ["place"]) },
   { name: "find_food_help", title: "Food pantries and soup kitchens near a place",
-    description: "Food pantries and soup kitchens from the dashboard's food help list (hours by day), in a borough or ZIP code, or near a neighborhood or community district. Give a day, and a time too, to see only sites open then. Hours change: tell people to call ahead.",
+    description: "Food pantries and soup kitchens from the dashboard's food help list (hours by day), in a borough or ZIP code, or near a neighborhood or community district. Give a day, and a time too, to see only sites open then. It cannot look up a street address: ask for the borough, ZIP code, neighborhood or community district. Hours change: tell people to call ahead.",
     inputSchema: obj({
       place: S("Borough, community district, neighborhood or NTA code, or ZIP code."),
       day: S("Day of the week, e.g. \"Saturday\"."),
@@ -174,7 +174,9 @@ export const INSTRUCTIONS =
   "Answers questions about the NYC Foodscape Navigator, the NYC Mayor's Office of Food Policy's public food dashboard, " +
   "from a copy BetaNYC harvests when the dashboard is refreshed. It never contacts the dashboard while answering. " +
   "Always pass on each answer's source line: the publisher, the refresh date, the dashboard link, the table's original source, " +
-  "and 'BetaNYC modified this data' when the answer says so. Food pantry hours change: tell people to call ahead or check https://foodhelp.nyc.gov/.\n\n" +
+  "and 'BetaNYC modified this data' when the answer says so. Food pantry hours change: tell people to call ahead or check https://foodhelp.nyc.gov/. " +
+  "This server cannot look up a street address or say which neighborhood an address is in. Ask for the borough, ZIP code, " +
+  "neighborhood or community district instead, and do not name an official neighborhood from memory.\n\n" +
   betanyc.instructions;
 
 // --------------------------------------------------------------------------- handlers

@@ -77,22 +77,25 @@ export function features(s: Store, l: MapLayer, opts: { geometry?: boolean; bbox
   }));
 }
 
+/** A layer URL as a valid link: some ArcGIS service names carry an en dash, which provenance() rejects raw. */
+const href = (u: string) => new URL(u).href;
+
 /** The source block for an answer from map layers: each layer's own URL and name, as used in the dashboard. */
 export function layerSource(s: Store, layers: MapLayer[], modified?: string) {
   const uniq = [...new Map(layers.map((l) => [l.url, l])).values()];
   const lines = uniq.map((l) =>
-    `Source: ${layerTitle(l)} (ArcGIS layer ${l.service_name}), ${l.url}, as used in ${PUBLISHER}, ${DASHBOARD_NAME}. ` +
+    `Source: ${layerTitle(l)} (ArcGIS layer ${l.service_name}), ${href(l.url)}, as used in ${PUBLISHER}, ${DASHBOARD_NAME}. ` +
     `BetaNYC copied it on ${String(l.fetched_at ?? "").slice(0, 10) || "an unknown date"}` +
     `${l.copyright_text ? `; the layer credits: ${l.copyright_text.trim().replace(/\.+$/, "")}` : ""}.`);
   const first = uniq[0];
   const base = first && modified
     ? provenance({ sourceName: layerTitle(first), publisher: `ArcGIS layer as used in ${PUBLISHER}, ${DASHBOARD_NAME}`,
-                   sourceUrl: first.url, kind: "snapshot", asOf: first.fetched_at,
+                   sourceUrl: href(first.url), kind: "snapshot", asOf: first.fetched_at,
                    changedByBetanyc: { kind: "modified-by-betanyc", detail: modified } })
     : null;
   return {
     text: [...(base ? [base.text] : []), ...lines].join("\n"),
-    layers: uniq.map((l) => ({ name: layerTitle(l), service_name: l.service_name, url: l.url, fetched_at: l.fetched_at,
+    layers: uniq.map((l) => ({ name: layerTitle(l), service_name: l.service_name, url: href(l.url), fetched_at: l.fetched_at,
                                as_used_in: `${PUBLISHER}, ${DASHBOARD_NAME}` })),
     ...(base ? { provenance: base.provenance } : {}),
   };

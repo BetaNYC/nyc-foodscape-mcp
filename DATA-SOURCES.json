@@ -24,7 +24,7 @@
       "publisher": { "name": "NYC Mayor's Office of Food Policy", "url": "https://www.nyc.gov/site/foodpolicy/index.page" },
       "source_url": "https://app.powerbi.com/view?r=eyJrIjoiYTExZDk3YTQtODlmNy00YzkyLWJjNWUtMzhjYmZjZjJhNGMzIiwidCI6IjZmNjBmMGIzLTVmMDYtNGUwOS05NzE1LTk4OWRiYThjYzdkOCIsImMiOjN9",
       "official": true,
-      "how_gathered": "BetaNYC's harvester makes the same public calls a visitor's browser makes, one at a time and at least 2.5 seconds apart, only when the dashboard's refresh date changes. It copies every table and re-runs every chart's query, and saves them in one file. The server answers from that file and never contacts the dashboard while answering.",
+      "how_gathered": "BetaNYC's harvester makes the same public calls a visitor's browser makes, one at a time and at least 2.5 seconds apart, only when the dashboard's refresh date changes. It copies every table and re-runs every chart's query, and saves them in one file. The server answers from that file and never contacts the dashboard while answering. The \"how current\" date is when the Mayor's Office of Food Policy last refreshed the dashboard, not when BetaNYC copied it; each answer's source line gives BetaNYC's copy date.",
       "changes": {
         "changed": true,
         "steps": ["filtered", "reshaped"],
