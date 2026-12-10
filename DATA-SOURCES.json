@@ -108,6 +108,58 @@
       "caveats": [
         "Food pantry and soup kitchen hours change. Call ahead, or check https://foodhelp.nyc.gov/ or 311."
       ]
+    },
+    {
+      "id": "nyc-address-file",
+      "title": "BetaNYC's NYC address file (PAD and LION)",
+      "what": "Every NYC street address, named place and street corner, used only to turn an address, corner or place name someone types into a point on the map. Built from NYC Planning's Property Address Directory (PAD) and its LION street map.",
+      "source_name": "Property Address Directory (PAD), normalized by NYC Planning Labs, and LION street map",
+      "publisher": {
+        "name": "NYC Department of City Planning",
+        "url": "https://www.nyc.gov/site/planning/index.page"
+      },
+      "source_url": "https://www.nyc.gov/content/planning/pages/resources/datasets/lion",
+      "official": true,
+      "how_gathered": "BetaNYC downloads PAD (as normalized by NYC Planning Labs for GeoSearch) and the LION street map once per release and builds one SQLite file with BetaNYC/nyc-address-lookup's addressfile/build.py. The server reads that file on the user's own computer; an address someone types is never sent anywhere. BetaNYC checks the file's answers against the City's own geocoder, Geosupport, on public test addresses.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "cleaned",
+          "reshaped",
+          "merged"
+        ],
+        "detail": "Street names are shortened to one spelling (STREET to ST, EAST to E, 3RD to 3), PAD's duplicate rows are merged, and street corners are built from LION's nodes where two or more differently named built streets meet. Distances are as the crow flies from the address's point, not from a door."
+      },
+      "verify_at": "https://planninglabs.nyc3.digitaloceanspaces.com/geosearch-data/latest/labs-geosearch-pad-normalized.csv",
+      "freshness": {
+        "kind": "hook",
+        "key": "address_file_built"
+      },
+      "update_frequency": "quarterly",
+      "coverage": {
+        "start": null,
+        "end": null,
+        "geography": "New York City",
+        "known_gaps": [
+          "The file does not clean up messy text the way the City's geocoder does: ranges like 244 246 4th Ave, misspelled street names and some place names may not be found.",
+          "Streets that meet more than once (and corners on a borough line) can give more than one point; the server then asks which one."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://www.nyc.gov/main/terms-of-use",
+        "credit_line": "Addresses: NYC Department of City Planning, PAD and LION; modified by BetaNYC."
+      },
+      "report_errors": {
+        "upstream_url": "https://www.nyc.gov/site/planning/about/contact-us.page"
+      },
+      "tools": [
+        "food_profile",
+        "find_food_help"
+      ],
+      "caveats": [
+        "Address lookup works only when the address file is on this computer; without it, the server asks for a borough, ZIP code, neighborhood or community district."
+      ]
     }
   ]
 }

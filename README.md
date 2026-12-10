@@ -25,8 +25,8 @@ Every answer names the NYC Mayor's Office of Food Policy and the NYC Foodscape N
 | `describe_table` | One table's columns, measures, row-count check, source and sample rows |
 | `query_table` | Rows from any table, with filters, columns, sort, limit and offset |
 | `source_of` | The original publisher and dataset of a table or chart |
-| `food_profile` | Everything the tables say about a borough, community district, neighborhood (shown with its borough) or ZIP code, plus the map features inside it (by its real boundary) |
-| `find_food_help` | Food pantries and soup kitchens in a borough or ZIP, inside a community district's boundary, or near a neighborhood, open on a day and time |
+| `food_profile` | Everything the tables say about a borough, community district, neighborhood (shown with its borough) or ZIP code, plus the map features inside it (by its real boundary). An address gives its ZIP code's rows and the map areas it falls in |
+| `find_food_help` | Food pantries and soup kitchens in a borough or ZIP, inside a community district's boundary, or near a neighborhood, street address, street corner or named place, open on a day and time |
 | `list_map_layers` | The dashboard's map layers: name, pages, fields, features copied, and each layer's own ArcGIS link |
 | `get_map_layer` | Features from one map layer, with filters; shapes as GeoJSON when asked |
 | `about_data`, `whats_changed`, `about_betanyc` | Where the data comes from, what changed in this server, and who built it |
@@ -68,6 +68,17 @@ For a client configured with JSON:
 ```
 
 Without `--db`, the server uses `FOODSCAPE_DB`, then the newest `~/Data/nyc-foodscape/<date>/foodscape.sqlite`.
+
+### Street addresses (optional)
+
+To search near an address, a street corner or a named place, put BetaNYC's address file on your computer. It is built from NYC Planning's address directory (PAD) and LION street map, and it is read only on your computer: an address you type is never sent anywhere.
+
+```bash
+git clone https://github.com/BetaNYC/nyc-address-lookup.git
+nyc-address-lookup/addressfile/make.sh   # needs uv; about 750 MB of downloads
+```
+
+The server finds it at `~/.cache/betanyc/address/nyc-addresses.sqlite`, or wherever `--address-file PATH` or `NYC_ADDRESS_FILE` points. Without it, the server asks for a borough, ZIP code, neighborhood or community district.
 
 ### Questions to try
 
