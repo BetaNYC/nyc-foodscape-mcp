@@ -4,7 +4,7 @@ An MCP server for the **NYC Foodscape Navigator**, the NYC Mayor's Office of Foo
 
 Built by [BetaNYC](https://beta.nyc). It is not an official City service. [What's changed](WHATS-CHANGED.md) · [Where the data comes from](DATA-SOURCES.json)
 
-**Status:** early. Not published to npm yet. The data file will be attached to GitHub releases.
+**Status:** early. Not published to npm yet. The data file is attached to GitHub releases.
 
 ## How it works
 
@@ -41,14 +41,18 @@ cd nyc-foodscape-mcp
 npm install && npm run build
 ```
 
-Get a data file. Either harvest one yourself (it takes a while and is gentle on purpose):
+Get a data file. Download the newest one (about 23 MB, from this repo's GitHub releases):
+
+```bash
+sh ops/get-data.sh    # writes ~/Data/nyc-foodscape/<harvest date>/foodscape.sqlite
+```
+
+or harvest one yourself (it takes a while and is gentle on purpose):
 
 ```bash
 npm run harvest -- --out ~/Data/nyc-foodscape
 npm run harvest -- --out ~/Data/nyc-foodscape --layers-only   # only the map layers, into the newest run
-```
-
-or point the server at a file someone already harvested. Then add the server to an MCP client. For a command-line client that takes `mcp add`:
+``` Then add the server to an MCP client. For a command-line client that takes `mcp add`:
 
 ```bash
 claude mcp add nyc-foodscape -- node "$PWD/dist/index.js" --db ~/Data/nyc-foodscape/2026-12-08/foodscape.sqlite
@@ -75,8 +79,11 @@ To search near an address, a street corner or a named place, put BetaNYC's addre
 
 ```bash
 git clone https://github.com/BetaNYC/nyc-address-lookup.git
-nyc-address-lookup/addressfile/make.sh   # needs uv; about 750 MB of downloads
+sh nyc-address-lookup/addressfile/get.sh    # downloads the ready-made file, about 52 MB
+sh nyc-address-lookup/addressfile/make.sh   # or build it yourself: needs uv and about 750 MB of downloads
 ```
+
+It reads messy text the way people and public records write it: `3411A Boston Rd`, `2261-2263 Jerome Ave`, `One East 161st Street`, `JFK Terminal 7` (read as JFK).
 
 The server finds it at `~/.cache/betanyc/address/nyc-addresses.sqlite`, or wherever `--address-file PATH` or `NYC_ADDRESS_FILE` points. Without it, the server asks for a borough, ZIP code, neighborhood or community district.
 
@@ -101,10 +108,32 @@ Tests use a small fixture with made-up values. CI never calls the dashboard.
 
 `src/betanyc-tools.ts` is a copy of BetaNYC's shared module. Never edit it here.
 
-Running the harvest every day: [ops/README.md](ops/README.md).
+Running the harvest every day, and publishing a data file: [ops/README.md](ops/README.md).
+
+`src/address.ts` is a copy of `addressfile/find_address.ts` from [nyc-address-lookup](https://github.com/BetaNYC/nyc-address-lookup), above the line marked END COPY. Change it there first, then copy it here. The test fixture `test/fixtures/addresses-fixture.sqlite` holds a few real rows from that file.
+
+## AI use in this project
+
+BetaNYC uses AI tools openly and with human accountability. The code, tests and documentation here were written by AI agents (Anthropic's Claude) working under the direction and review of BetaNYC staff. A staff member set the plan (epic #5 and issues #1 to #4), approved every commit and pull request, and decided every merge.
+
+What that means for the answers:
+
+- **No answer is AI-generated.** The server answers by reading the harvested SQLite file with plain queries written in the code. No AI model runs inside the server, and nothing guesses a number.
+- **The data is copied, not written.** The harvester copies the dashboard's tables and map layers as they are and checks each row count against the dashboard's own. When a tool filters, combines or reshapes the data, the answer says "BetaNYC modified this data" and how.
+- **The AI assistant you use is separate.** It reads these answers and writes its own reply. Check that reply against the source line each answer carries.
+- **Test data is made up.** The test fixture uses invented values, plus a few public rows from BetaNYC's address file.
+
+Questions about our approach: lab@beta.nyc.
 
 ## Credits and terms
 
 Data: NYC Mayor's Office of Food Policy, NYC Foodscape Navigator, and the original publishers named in each answer. The decoder for Power BI's compressed responses is ported from BetaNYC's archive of NYPD's public Power BI dashboards.
 
-Code: [MIT](LICENSE), BetaNYC, a project of the Fund for the City of New York. Questions: lab@beta.nyc.
+## License
+
+- **Code**: [MIT](LICENSE), BetaNYC, a project of the Fund for the City of New York.
+- **Documentation and BetaNYC's table register** (`data/table-register.csv`): [Creative Commons Attribution-ShareAlike 4.0](LICENSE-DATA). Reuse and adapt with credit to BetaNYC, and share adaptations under the same license.
+
+The dashboard's data belongs to the NYC Mayor's Office of Food Policy and the publishers named in each answer. These licenses cover BetaNYC's work on top of it.
+
+Questions: lab@beta.nyc.

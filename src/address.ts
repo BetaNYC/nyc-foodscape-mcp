@@ -24,7 +24,9 @@ const BORO_WORDS: [RegExp, number][] = [
   [/\b(MANHATTAN|NEW YORK CITY|NEW YORK|NYC|MN)\b/, 1], [/\b(THE BRONX|BRONX|BX)\b/, 2],
   [/\b(BROOKLYN|BK|BKLYN)\b/, 3], [/\b(QUEENS|QN)\b/, 4], [/\b(STATEN ISLAND|SI)\b/, 5],
 ];
-const UNIT = /\s+(APT|APARTMENT|UNIT|FL|FLOOR|SUITE|STE|RM|ROOM|#)\b.*$|\s+#\S*.*$/;
+// Units, floors and shop words after the street: "APT 4B", "1ST FL", "STORE 2", "AKA 12 MAIN ST".
+const NUMBER_WORDS = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN"];
+const UNIT = /\s*-?\s+(APT|APARTMENT|UNIT|UNITS|FL|FLR|FLOOR|FLOORS|SUITE|STE|RM|ROOM|STORE|SPACE|SPC|BASEMENT|LOBBY|MEZZ|AKA|#)\b.*$|\s+#\S*.*$|\s*-?\s*\b(\d+(ST|ND|RD|TH)|GROUND|GRND)\s*(FL|FLR|FLOOR)S?\b.*$/;
 
 export class AddressFile {
   db: DatabaseSync;
@@ -35,6 +37,7 @@ export class AddressFile {
     this.db = new DatabaseSync(path, { readOnly: true });
     for (const r of this.db.prepare("select long, short from word").all() as any[]) this.words.set(r.long, r.short);
     for (const r of this.db.prepare("select key, value from meta").all() as any[]) this.meta[r.key] = r.value;
+    if (this.meta.format !== "2") throw new Error(`${path} is an older address file. Get a new one: addressfile/get.sh or addressfile/make.sh`);
   }
 
   /** The same shortening build.py applies to PAD and LION street names. */
@@ -60,49 +63,85 @@ export class AddressFile {
         if (m && head.length > m[0].length) { boro ??= b; head = head.slice(0, -m[0].length).trim(); break; }
       }
     }
-    head = head.replace(UNIT, "").trim();
+    head = head.replace(UNIT, "").replace(/\s+1\/2\b/, "").replace(/(\d[A-Z]?)(\/\d+[A-Z]?)+\b/g, "$1") // 273 1/2; 110-40/44
+      .replace(/^(\d+)\s*-\s+(\d)/, "$1-$2") // "1134- 1136"
+      .replace(/^(ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)\s/, (w) => `${NUMBER_WORDS.indexOf(w.trim()) + 1} `).trim();
     const where = boro ? ` in ${BOROUGHS[boro]}` : "";
 
     const corner = head.split(/\s+(?:AND|&|AT)\s+|\s*[&\/@]\s*/).map((s) => s.trim()).filter(Boolean);
     if (corner.length === 2) {
       const [a, b] = corner.map((s) => this.norm(s));
-      const rows = this.db.prepare(`select c.* from corner c
+      const q = (bo?: number) => dedupe(this.db.prepare(`select c.* from corner c
           where c.node in (select node from corner_name where street = ?) and c.node in (select node from corner_name where street = ?)
-          ${boro ? "and c.boro = ?" : ""}`).all(...[a, b, ...(boro ? [boro] : [])]) as any[];
-      const found = dedupe(rows).map((r) => ({ kind: "corner" as const, label: `${a} & ${b}`, borough: BOROUGHS[r.boro] ?? "on a borough line",
+          ${bo ? "and (c.boro = ? or c.boro is null)" : ""}`).all(...[a, b, ...(bo ? [bo] : [])]) as any[]);
+      let rows = q(boro), note: string | undefined;
+      if (!rows.length && boro) { // a wrong borough (Marble Hill again): only a single crossing elsewhere counts
+        rows = q(); if (rows.length !== 1) rows = [];
+        else note = `Not found in ${BOROUGHS[boro]}; found in ${BOROUGHS[rows[0].boro] ?? "another borough"}.`;
+      }
+      const found = rows.map((r) => ({ kind: "corner" as const, label: `${a} & ${b}`, borough: BOROUGHS[r.boro] ?? "on a borough line",
         boro: r.boro, lat: r.lat, lon: r.lon, zip: null, bin: null, bbl: null }));
       return answer(found, `the corner of ${a} and ${b}${where}`,
-        found.length > 1 ? "These streets meet more than once. Ask which crossing, or a borough." : undefined);
+        note ?? (found.length > 1 ? "These streets meet more than once. Ask which crossing, or a borough." : undefined));
     }
 
     const m = head.match(/^(\d+[A-Z]?(?:-\d+[A-Z]?)?)\s+(\d+[A-Z]?\s+)?(.+)$/);
     if (m) {
-      const street = this.norm(m[3]);
-      // "104 30 Roosevelt Ave" is Queens' 104-30; "11 7 Ave" is 11 Seventh Ave. Try both.
-      const numbers = m[2] ? [`${m[1]}-${m[2].trim()}`] : [m[1]];
-      const streets = m[2] ? [street] : [street];
-      if (m[2]) { numbers.push(m[1]); streets.push(this.norm(m[2] + m[3])); }
-      for (let i = 0; i < numbers.length; i++) {
-        let rows = this.db.prepare(`select * from address where street = ? and number = ? ${boro ? "and boro = ?" : ""}`)
-          .all(...[streets[i], numbers[i], ...(boro ? [boro] : [])]) as any[];
-        if (zip && rows.some((r) => r.zip === zip)) rows = rows.filter((r) => r.zip === zip);
-        if (rows.length) {
-          const found = rows.map((r) => row("address", `${numbers[i]} ${streets[i]}`, r));
-          return answer(found, `${numbers[i]} ${streets[i]}${where}`,
-            found.length > 1 ? "This address is in more than one borough. Ask which one." : undefined);
+      const tries = readings(m[1], m[2]?.trim(), m[3], boro).map(([n, st]) => [n, this.norm(st)]);
+      // A ZIP match anywhere first: a record's borough is sometimes wrong (Marble Hill is in
+      // Manhattan, north of the Harlem River). Then the borough given, or anywhere without one.
+      const q = (number: string, street: string) => this.db.prepare(`select a.boro, a.zip, a.lat / 1e6 lat, a.lon / 1e6 lon, a.bin, a.bbl
+          from address a where a.street = (select id from street where name = ?) and a.number = ?`).all(street, number) as any[];
+      const passes: ((r: any) => boolean)[] = [...(zip ? [(r: any) => String(r.zip) === zip] : []), (r) => !boro || r.boro === boro];
+      for (const keep of passes) {
+        for (const [number, street] of tries) {
+          const rows = q(number, street).filter(keep);
+          if (!rows.length) continue;
+          const found = rows.map((r) => row("address", `${number} ${street}`, r));
+          const note = boro && !found.some((f) => f.boro === boro) ? `Not found in ${BOROUGHS[boro]}; found in ${found.map((f) => f.borough).join(" and ")} at ZIP ${zip}.`
+            : found.length > 1 ? "This address is in more than one borough. Ask which one." : undefined;
+          return answer(found, `${number} ${street} in ${[...new Set(found.map((f) => f.borough))].join(" and ")}`, note);
         }
       }
-      return answer([], `${numbers[0]} ${streets[0]}${where}`);
+      return answer([], `${tries[0][0]} ${tries[0][1]}${where}`);
     }
 
-    const name = this.norm(head);
-    const rows = this.db.prepare(`select * from place where name = ? ${boro ? "and boro = ?" : ""}`).all(...[name, ...(boro ? [boro] : [])]) as any[];
-    return answer(rows.map((r) => row("place", name, r)), `the place named ${name}${where}`);
+    // A place: its name as written, then shorter and shorter ("PIER 83 W 42 ST" -> "PIER 83",
+    // "JFK INTL AIRPT TERM 7" -> "JFK"). PAD knows the airport, not each terminal.
+    const words = this.norm(head.replace(/\bJOHN F\.? KENNEDY\b/, "JOHN KENNEDY").replace(/\b(INTERNATIONAL|INTL|INT'L)\b/g, " ")
+      .replace(/\b(AIRPT|ARPT|APT)\b/g, "AIRPORT")).split(" ");
+    for (let n = words.length; n >= 1; n--) {
+      const name = words.slice(0, n).join(" ");
+      if (name.length < 3) break;
+      // ponytail: a shortened name counts only if it names one spot (PIER 83, JFK, PENN STATION), not "E RIVER"
+      if (n < words.length && !/\d|AIRPORT|STATION|TERMINAL|TERM$|^[A-Z]{3}$/.test(name)) continue;
+      let rows = this.db.prepare(`select * from place where name = ? ${boro ? "and boro = ?" : ""}`).all(...[name, ...(boro ? [boro] : [])]) as any[];
+      if (zip && rows.some((r) => r.zip === zip)) rows = rows.filter((r) => r.zip === zip);
+      if (rows.length) return answer(rows.map((r) => row("place", name, r)), `the place named ${name}${where}`,
+        n < words.length ? `Read as ${name}; the rest of the name ("${words.slice(n).join(" ")}") is not in the address file.` : undefined);
+    }
+    return answer([], `the place named ${words.join(" ")}${where}`);
   }
 }
 
+/** House numbers to try, in order: as written, then cleaned up. Each rule comes from text in
+ * public records that PAD has no row for; tests/referee.ts measures what they add. */
+export function readings(n: string, n2: string | undefined, street: string, boro?: number): [string, string][] {
+  const out: [string, string][] = [];
+  if (n2) out.push([`${n}-${n2}`, street], [n, `${n2} ${street}`]); // Queens "104 30 ROOSEVELT"; or "11 7 AVE"
+  else out.push([n, street]);
+  const [num] = out[0];
+  const bare = num.replace(/(\d)[A-Z]$/, "$1"); // 3411A -> 3411; 132-07A -> 132-07
+  out.push([bare, street]);
+  const r = bare.match(/^(\d+)-(\d+)$/);
+  // A range, "2261-2263": outside Queens, or a second part too long to be a Queens number
+  if (r && ((boro && boro !== 4) || r[2].length >= 3)) out.push([r[1], street]);
+  if (boro === 4 && /^\d{4,5}$/.test(bare)) out.push([`${bare.slice(0, -2)}-${bare.slice(-2)}`, street]); // 8312 -> 83-12
+  return out.filter(([a, b], i) => out.findIndex(([c, d]) => a === c && b === d) === i);
+}
+
 const row = (kind: "address" | "place", label: string, r: any): Found => ({
-  kind, label, borough: BOROUGHS[r.boro], boro: r.boro, lat: r.lat, lon: r.lon, zip: r.zip || null,
+  kind, label, borough: BOROUGHS[r.boro], boro: r.boro, lat: r.lat, lon: r.lon, zip: r.zip ? String(r.zip) : null,
   bin: r.bin && r.bin % 1000000 !== 0 ? r.bin : null, bbl: r.bbl || null,
 });
 
@@ -110,10 +149,13 @@ function answer(found: Found[], read_as: string, note?: string): Answer {
   return note ? { found, read_as, note } : found.length ? { found, read_as } : { found, read_as, note: "Not found in the address file." };
 }
 
-// ponytail: corners closer than 150 ft are one crossing drawn as two nodes (LION trap 6); O(n²), n is tiny
+// One crossing can be several LION nodes: a wide street drawn as two roadbeds, or one crossing
+// drawn as two nodes (LION trap 6). Nodes under 300 ft from one already kept are the same crossing.
+// Tried on the test sets: 300 ft left the fewest "which crossing?" answers with no wrong ones;
+// averaging the nodes moved the point off the corner. ponytail: O(n²), n is tiny
 function dedupe(rows: any[]): any[] {
   const out: any[] = [];
-  for (const r of rows) if (!out.some((o) => feet(o, r) < 150)) out.push(r);
+  for (const r of rows) if (!out.some((o) => feet(o, r) < 300)) out.push(r);
   return out;
 }
 export function feet(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {

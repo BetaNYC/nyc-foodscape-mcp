@@ -19,7 +19,7 @@ export type Place =
   | { kind: "cd"; label: string; borough: Borough; district: number }
   | { kind: "nta"; label: string; borough: Borough | null; code: string; name: string }
   | { kind: "zip"; label: string; zip: string }
-  | { kind: "point"; label: string; found: Found };
+  | { kind: "point"; label: string; found: Found; note?: string };
 
 export const norm = (v: unknown): string =>
   typeof v === "number" && Number.isInteger(v) ? String(v) : String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -73,7 +73,7 @@ export function resolvePlace(store: Store, input: string): Resolved {
     const a = f.find(s);
     if (a.found.length === 1) {
       const x = a.found[0];
-      return { place: { kind: "point", label: `${x.label} (${x.borough})`, found: x } };
+      return { place: { kind: "point", label: `${x.label} (${x.borough})`, found: x, ...(a.note ? { note: a.note } : {}) } };
     }
     if (a.found.length > 1) {
       return { error: `"${s}" was read as ${a.read_as}. ${a.note}`,

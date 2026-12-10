@@ -181,7 +181,7 @@ test("about_data and whats_changed work", async () => {
 
 test("addresses, corners and named places resolve from the local address file, with its own source line", async () => {
   for (const [place, label] of [["125 Worth St, Manhattan", "125 WORTH ST (Manhattan)"], ["104 30 Roosevelt Avenue, Queens", "104-30 ROOSEVELT AVE (Queens)"],
-                                ["E 161st Street and Grand Concourse", "E 161 ST & GRAND CONCOURSE (Bronx)"], ["Penn Station", "PENN STATION (Manhattan)"]]) {
+                                ["E 161st Street and Grand Concourse", "E 161 ST & GRAND CONC (Bronx)"], ["Penn Station", "PENN STATION (Manhattan)"]]) {
     const { r, json } = await call("find_food_help", { place });
     assert.ok(!r.isError, place);
     assert.equal(json.place, label);
@@ -189,6 +189,9 @@ test("addresses, corners and named places resolve from the local address file, w
     assert.match(json.address_source, /nothing was sent anywhere/);
     assert.match(json.address_source, /BetaNYC modified this data/);
   }
+  const messy = await call("find_food_help", { place: "PENN STATION-MAIN CONCOURSE" });
+  assert.equal(messy.json.place, "PENN STATION (Manhattan)");
+  assert.match(messy.json.address_note, /MAIN CONC/, "the answer says what part of the name it dropped");
   const { r, text } = await call("find_food_help", { place: "99 Nowhere St, Bronx" });
   assert.ok(r.isError);
   assert.match(text, /not in the address file/);

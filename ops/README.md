@@ -35,4 +35,16 @@ Run it once by hand: `bash ops/foodscape_harvest_cron.sh`. Status: `cat ~/Librar
 | 4 | A login, CAPTCHA, 401 or 403 appeared | Stop. Do not work around it |
 | 5 | Finished, but some tables or charts failed | Read the `failures` list in the run folder's `refresh.json` |
 
+## Publishing a data file
+
+After a harvest you have checked (`refresh.json` lists no failures, `npm test` passes), a person
+publishes it as a GitHub release, so others can download it with `ops/get-data.sh`:
+
+```bash
+sh ops/release-data.sh ~/Data/nyc-foodscape/2026-12-08
+```
+
+The release is tagged `data-<harvest date>` and holds one file, `foodscape.sqlite.gz`. The daily
+job never publishes on its own.
+
 Uninstall: `launchctl bootout "gui/$(id -u)/nyc.betanyc.foodscape-harvest"` and delete the plist.

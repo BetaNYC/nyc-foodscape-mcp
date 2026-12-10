@@ -9,7 +9,7 @@ To report a bug in this server or ask for a new feature, [open an issue on GitHu
 ## Unreleased: Food help near an address
 
 - **Tags:** MCP, Data
-- **What changed:** `find_food_help` and `food_profile` now take a street address ("125 Worth St, Manhattan"), a street corner ("E 161 St & Grand Concourse, Bronx") or a named place ("Penn Station"), and find food pantries and soup kitchens near it. The address is looked up in an address file on your own computer, built by BetaNYC from NYC Planning's address directory and street map, so it is never sent anywhere. Without that file, the server asks for a borough, ZIP code, neighborhood or community district, as before.
+- **What changed:** `find_food_help` and `food_profile` now take a street address ("125 Worth St, Manhattan"), a street corner ("E 161 St & Grand Concourse, Bronx") or a named place ("Penn Station"), and find food pantries and soup kitchens near it. The address is looked up in an address file on your own computer, built by BetaNYC from NYC Planning's address directory and street map, so it is never sent anywhere. It reads messy text too, like "3411A Boston Rd", "2261-2263 Jerome Ave" or "JFK Terminal 7" (found as the airport). Without that file, the server asks for a borough, ZIP code, neighborhood or community district, as before.
 - **MCP version:** [nyc-foodscape-mcp 0.1.0](CHANGELOG.md)
 - **More detail:** [Where the data comes from](DATA-SOURCES.json)
 

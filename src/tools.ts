@@ -358,7 +358,7 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
                 coverage: "Only tables with a column for this kind of place are searched; tables that report only citywide numbers are not included.",
                 ...(maps.layers.length ? { map_layers: maps.layers, map_layers_matched_by: maps.how } : {}),
                 source: s.source(used, `rows for one place picked out of several tables and shown together`),
-                ...(r.place.kind === "point" ? { address_source: addressSource(addressFile()!) } : {}),
+                ...(r.place.kind === "point" ? { address_source: addressSource(addressFile()!), ...(r.place.note ? { address_note: r.place.note } : {}) } : {}),
                 ...(maps.used.length ? { map_layer_source: layerSource(s, maps.used, "map features picked by whether they fall inside the place's boundary, using BetaNYC's point-in-polygon check") } : {}) });
   },
 
@@ -379,7 +379,7 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
                 sites_found: out.total, sites: out.sites,
                 call_ahead: "Hours change. Call the site before going, or check the City's live list at https://foodhelp.nyc.gov/ or call 311.",
                 source: s.source([t.name], "sites picked by place, day and time, and hours rewritten as plain times"),
-                ...(r.place.kind === "point" ? { address_source: addressSource(addressFile()!) } : {}),
+                ...(r.place.kind === "point" ? { address_source: addressSource(addressFile()!), ...(r.place.note ? { address_note: r.place.note } : {}) } : {}),
                 ...(out.boundaryLayer ? { boundary_source: layerSource(s, [out.boundaryLayer], "sites picked by whether they fall inside this boundary, using BetaNYC's point-in-polygon check") } : {}) });
   },
 
