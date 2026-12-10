@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 
 process.env.FOODSCAPE_DB = fileURLToPath(new URL("./fixtures/foodscape-fixture.sqlite", import.meta.url));
+process.env.NYC_ADDRESS_FILE = fileURLToPath(new URL("./fixtures/addresses-fixture.sqlite", import.meta.url)); // a few real PAD/LION rows
 const { callTool, TOOLS } = await import("../dist/tools.js");
 const { assertEveryToolAnnotated } = await import("../dist/betanyc-tools.js");
 const { parseTime, resolvePlace } = await import("../dist/place.js");
@@ -176,4 +177,20 @@ test("about_data and whats_changed work", async () => {
   assert.match((await callTool("about_data", {})).content[0].text, /NYC Mayor's Office of Food Policy/);
   const wc = await callTool("whats_changed", {});
   assert.ok(!wc.isError);
+});
+
+test("addresses, corners and named places resolve from the local address file, with its own source line", async () => {
+  for (const [place, label] of [["125 Worth St, Manhattan", "125 WORTH ST (Manhattan)"], ["104 30 Roosevelt Avenue, Queens", "104-30 ROOSEVELT AVE (Queens)"],
+                                ["E 161st Street and Grand Concourse", "E 161 ST & GRAND CONCOURSE (Bronx)"], ["Penn Station", "PENN STATION (Manhattan)"]]) {
+    const { r, json } = await call("find_food_help", { place });
+    assert.ok(!r.isError, place);
+    assert.equal(json.place, label);
+    assert.match(json.searched, /^sites within 1 mile of /);
+    assert.match(json.address_source, /nothing was sent anywhere/);
+    assert.match(json.address_source, /BetaNYC modified this data/);
+  }
+  const { r, text } = await call("find_food_help", { place: "99 Nowhere St, Bronx" });
+  assert.ok(r.isError);
+  assert.match(text, /not in the address file/);
+  assert.ok(!(await callTool("about_data", { topic: "nyc-address-file" })).isError, "the address file's DATA-SOURCES entry loads");
 });

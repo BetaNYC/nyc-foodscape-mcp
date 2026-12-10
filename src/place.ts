@@ -1,6 +1,7 @@
 // Places (borough, community district, neighborhood, ZIP) and the two place tools.
 // Neighborhoods (NTAs) are always shown with their borough.
 import { clean, type Row, type Store, type TableInfo } from "./store.js";
+import { addressFile, type Found } from "./address.js";
 import { features, geometryBbox, layerTitle, mapLayers, pointInGeometry, representativePoint,
          type Geometry, type MapLayer } from "./layers.js";
 
@@ -17,7 +18,8 @@ export type Place =
   | { kind: "borough"; label: string; borough: Borough }
   | { kind: "cd"; label: string; borough: Borough; district: number }
   | { kind: "nta"; label: string; borough: Borough | null; code: string; name: string }
-  | { kind: "zip"; label: string; zip: string };
+  | { kind: "zip"; label: string; zip: string }
+  | { kind: "point"; label: string; found: Found };
 
 export const norm = (v: unknown): string =>
   typeof v === "number" && Number.isInteger(v) ? String(v) : String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -66,7 +68,23 @@ export function resolvePlace(store: Store, input: string): Resolved {
     return { error: `"${s}" matches ${hits.length} neighborhoods. Ask again with one of these.`,
              candidates: hits.slice(0, 25).map((n) => `${ntaLabel(n)}, code ${n.code}`) };
   }
-  return { error: `No borough, community district, neighborhood (NTA) or ZIP code matches "${s}". ` +
+  const f = addressFile();
+  if (f) {
+    const a = f.find(s);
+    if (a.found.length === 1) {
+      const x = a.found[0];
+      return { place: { kind: "point", label: `${x.label} (${x.borough})`, found: x } };
+    }
+    if (a.found.length > 1) {
+      return { error: `"${s}" was read as ${a.read_as}. ${a.note}`,
+               candidates: a.found.slice(0, 25).map((x) => `${x.label}, ${x.borough}${x.zip ? ` ${x.zip}` : ""}`) };
+    }
+    if (/\d/.test(s) || /\s(&|and|at)\s/i.test(s)) {
+      return { error: `"${s}" was read as ${a.read_as}, which is not in the address file. Check the spelling, add the borough, or try a ZIP code or neighborhood.` };
+    }
+  }
+  return { error: `No borough, community district, neighborhood (NTA)${f ? ", address, street corner, named place" : ""} or ZIP code matches "${s}". ` +
+    (f ? "" : "Street addresses need BetaNYC's address file on this computer (see the README). ") +
     "Try a borough (\"Bronx\"), a community district (\"Bronx 1\", \"BX01\" or \"201\"), a neighborhood name or NTA code (\"BX0101\"), or a ZIP code." };
 }
 
@@ -96,6 +114,7 @@ function aliases(place: Place): { kinds: string[]; values: Set<string> } {
     return { kinds: ["borough"], values: v };
   }
   if (place.kind === "zip") return { kinds: ["zip"], values: new Set([place.zip]) };
+  if (place.kind === "point") return { kinds: ["zip"], values: new Set(place.found.zip ? [place.found.zip] : []) };
   if (place.kind === "nta") {
     v.add(norm(place.code));
     v.add(norm(place.name));
@@ -207,6 +226,7 @@ export function centroid(store: Store, place: Place): [number, number] | null {
     }
     return null;
   };
+  if (place.kind === "point") return [place.found.lat, place.found.lon];
   if (place.kind === "nta") return find(["NTA2020", "NTALatitude", "NTALongitude"], (v) => String(v) === place.code);
   if (place.kind === "cd") {
     const code = place.borough.code * 100 + place.district;
@@ -267,7 +287,7 @@ export function mapLayerMatches(store: Store, place: Place, perLayer: number) {
   }
   const how = boundary
     ? `points inside ${place.label}'s boundary (from the map layer ${boundary.layer.service_name}), and areas whose middle point is inside it`
-    : `areas that contain ${place.label}'s center point`;
+    : place.kind === "point" ? `areas that contain ${place.label}` : `areas that contain ${place.label}'s center point`;
   return { boundary, how, layers: out, used };
 }
 
@@ -298,7 +318,7 @@ export function findFoodHelp(store: Store, t: TableInfo, place: Place,
     center = centroid(store, place);
     if (!center) return { error: `The dashboard's data has no center point for ${place.label}, so distance cannot be measured. Try its borough or a ZIP code.` };
     match = (r) => Number.isFinite(Number(r.lat)) && miles(center!, [Number(r.lat), Number(r.lon)]) <= opts.radius;
-    how = `sites within ${opts.radius} mile${opts.radius === 1 ? "" : "s"} of the center point of ${place.label}, as the crow flies`;
+    how = `sites within ${opts.radius} mile${opts.radius === 1 ? "" : "s"} of ${place.kind === "point" ? "" : "the center point of "}${place.label}, as the crow flies`;
   }
   const services = SERVICES.filter((s) => !opts.service || s.key === opts.service);
   const sites = [];

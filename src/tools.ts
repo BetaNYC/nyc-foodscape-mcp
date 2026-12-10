@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { annotateTools, createBetanycTools, errorSummary, FRESHNESS_NOT_FETCHED, toolError } from "./betanyc-tools.js";
 import { clean, quote, resolveDbPath, Store, type Row, type TableInfo } from "./store.js";
+import { addressFile, addressSource } from "./address.js";
 import { findFoodHelp, foodHelpTable, foodProfile, mapLayerMatches, parseDay, parseTime, resolvePlace } from "./place.js";
 import { features, findLayer, layerSource, layerTitle, mapLayers } from "./layers.js";
 
@@ -120,17 +121,17 @@ const OWN_TOOLS = [
     description: "The original publisher and dataset of a table or a chart's tables (BetaNYC's register), whether it is public elsewhere, and how sure the match is.",
     inputSchema: obj({ name: S("A table name, or a chart's title or id.") }, ["name"]) },
   { name: "food_profile", title: "A place's food profile",
-    description: "Everything the dashboard's tables say about one borough, community district, neighborhood (NTA, always shown with its borough) or ZIP code: each table that has rows for it, with the first rows.",
-    inputSchema: obj({ place: S("A borough (\"Bronx\"), community district (\"Bronx 1\", \"BX01\", \"201\"), neighborhood name or NTA code (\"BX0101\"), or ZIP code."),
+    description: "Everything the dashboard's tables say about one borough, community district, neighborhood (NTA, always shown with its borough) or ZIP code: each table that has rows for it, with the first rows. A street address, corner or named place (with BetaNYC's address file on this computer) gives its ZIP code's rows and the map areas it falls in.",
+    inputSchema: obj({ place: S("A borough (\"Bronx\"), community district (\"Bronx 1\", \"BX01\", \"201\"), neighborhood name or NTA code (\"BX0101\"), ZIP code, or a street address, corner or named place (include the borough)."),
                        rows_per_table: I("Rows per table. Default 3.", 1, 50) }, ["place"]) },
   { name: "find_food_help", title: "Food pantries and soup kitchens near a place",
-    description: "Food pantries and soup kitchens from the dashboard's food help list (hours by day), in a borough or ZIP code, or near a neighborhood or community district. Give a day, and a time too, to see only sites open then. It cannot look up a street address: ask for the borough, ZIP code, neighborhood or community district. Hours change: tell people to call ahead.",
+    description: "Food pantries and soup kitchens from the dashboard's food help list (hours by day), in a borough or ZIP code, or near a neighborhood, community district, street address, street corner or named place. Give a day, and a time too, to see only sites open then. Addresses are looked up in BetaNYC's address file on this computer; if it is not installed, ask for the borough, ZIP code, neighborhood or community district. Hours change: tell people to call ahead.",
     inputSchema: obj({
-      place: S("Borough, community district, neighborhood or NTA code, or ZIP code."),
+      place: S("Borough, community district, neighborhood or NTA code, ZIP code, or a street address (\"125 Worth St, Manhattan\"), street corner (\"E 161 St & Grand Concourse, Bronx\") or named place (\"Penn Station\"). Include the borough with an address."),
       day: S("Day of the week, e.g. \"Saturday\"."),
       time: S("Time of day, e.g. \"10:30 AM\" or \"14:00\". Needs a day."),
       service: { type: "string", enum: ["food pantry", "soup kitchen"], description: "Only this kind of site." },
-      radius_miles: { type: "number", minimum: 0.1, maximum: 5, description: "For a neighborhood or district: how far from its center point. Default 1." },
+      radius_miles: { type: "number", minimum: 0.1, maximum: 5, description: "For a neighborhood, address or corner: how far from it. Default 1." },
       limit: I("Most sites. Default 25.", 1, 100),
     }, ["place"]) },
   { name: "list_map_layers", title: "List the dashboard's map layers",
@@ -166,6 +167,8 @@ const betanyc = createBetanycTools({
       const dates = s ? mapLayers(s).map((l) => l.fetched_at).filter((x): x is string => !!x).sort() : [];
       return dates.at(-1) ?? null;
     },
+    // When BetaNYC built the address file on this computer, if there is one.
+    address_file_built: () => addressFile()?.meta.built ?? null,
   },
 });
 
@@ -175,8 +178,9 @@ export const INSTRUCTIONS =
   "from a copy BetaNYC harvests when the dashboard is refreshed. It never contacts the dashboard while answering. " +
   "Always pass on each answer's source line: the publisher, the refresh date, the dashboard link, the table's original source, " +
   "and, when the source line says 'BetaNYC modified this data', repeat that sentence word for word, never paraphrased. Food pantry hours change: tell people to call ahead or check https://foodhelp.nyc.gov/. " +
-  "This server cannot look up a street address or say which neighborhood an address is in. Ask for the borough, ZIP code, " +
-  "neighborhood or community district instead, and do not name an official neighborhood from memory.\n\n" +
+  "find_food_help and food_profile take a street address, street corner or named place when BetaNYC's address file is on this computer; " +
+  "the lookup never leaves the computer. Without the file, ask for the borough, ZIP code, neighborhood or community district instead. " +
+  "Never name an official neighborhood from memory.\n\n" +
   betanyc.instructions;
 
 // --------------------------------------------------------------------------- handlers
@@ -354,6 +358,7 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
                 coverage: "Only tables with a column for this kind of place are searched; tables that report only citywide numbers are not included.",
                 ...(maps.layers.length ? { map_layers: maps.layers, map_layers_matched_by: maps.how } : {}),
                 source: s.source(used, `rows for one place picked out of several tables and shown together`),
+                ...(r.place.kind === "point" ? { address_source: addressSource(addressFile()!) } : {}),
                 ...(maps.used.length ? { map_layer_source: layerSource(s, maps.used, "map features picked by whether they fall inside the place's boundary, using BetaNYC's point-in-polygon check") } : {}) });
   },
 
@@ -374,6 +379,7 @@ const HANDLERS: Record<ToolName, (s: Store, a: any) => Result> = {
                 sites_found: out.total, sites: out.sites,
                 call_ahead: "Hours change. Call the site before going, or check the City's live list at https://foodhelp.nyc.gov/ or call 311.",
                 source: s.source([t.name], "sites picked by place, day and time, and hours rewritten as plain times"),
+                ...(r.place.kind === "point" ? { address_source: addressSource(addressFile()!) } : {}),
                 ...(out.boundaryLayer ? { boundary_source: layerSource(s, [out.boundaryLayer], "sites picked by whether they fall inside this boundary, using BetaNYC's point-in-polygon check") } : {}) });
   },
 

@@ -4,6 +4,7 @@ dist/
 *.sqlite-*
 *.part
 !test/fixtures/foodscape-fixture.sqlite
+!test/fixtures/addresses-fixture.sqlite
 __pycache__/
 data/runs/
 .DS_Store
