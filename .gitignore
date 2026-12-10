@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.sqlite
+*.sqlite-*
+*.part
+!test/fixtures/foodscape-fixture.sqlite
+__pycache__/
+data/runs/
+.DS_Store

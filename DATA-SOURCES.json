@@ -1,0 +1,113 @@
+{
+  "format": "betanyc-data-sources/1",
+  "server": {
+    "name": "nyc-foodscape-mcp",
+    "title": "NYC Foodscape Navigator MCP server",
+    "description": "An MCP server for the NYC Foodscape Navigator, the NYC Mayor's Office of Food Policy's public food dashboard: its pages and charts, every table behind them, place profiles, and food pantries and soup kitchens by day and time. Built by BetaNYC from a copy it harvests when the dashboard is refreshed; it is not an official City service.",
+    "kind": "mcp",
+    "repository": "https://github.com/BetaNYC/nyc-foodscape-mcp",
+    "homepage": null,
+    "documentation_url": "https://github.com/BetaNYC/nyc-foodscape-mcp#readme",
+    "package_url": null,
+    "endpoint_urls": [],
+    "whats_changed_url": null,
+    "license": { "name": "MIT", "url": "https://spdx.org/licenses/MIT.html" },
+    "contact_email": "lab@beta.nyc",
+    "keywords": ["NYC food policy", "food insecurity", "SNAP", "food pantries", "soup kitchens", "community districts", "neighborhoods", "open data"]
+  },
+  "sources": [
+    {
+      "id": "foodscape-navigator",
+      "title": "NYC Foodscape Navigator (the dashboard's data)",
+      "what": "Every page, chart and table of the NYC Foodscape Navigator: food insecurity, SNAP and WIC, City food programs, food prices and the True Cost of Living, food retail and access, nutrition and health, school and public meals, and food and climate. Includes the food help list of pantries and soup kitchens with hours, and tables the dashboard holds that are not published anywhere else.",
+      "source_name": "NYC Foodscape Navigator (Power BI report, Publish to web)",
+      "publisher": { "name": "NYC Mayor's Office of Food Policy", "url": "https://www.nyc.gov/site/foodpolicy/index.page" },
+      "source_url": "https://app.powerbi.com/view?r=eyJrIjoiYTExZDk3YTQtODlmNy00YzkyLWJjNWUtMzhjYmZjZjJhNGMzIiwidCI6IjZmNjBmMGIzLTVmMDYtNGUwOS05NzE1LTk4OWRiYThjYzdkOCIsImMiOjN9",
+      "official": true,
+      "how_gathered": "BetaNYC's harvester makes the same public calls a visitor's browser makes, one at a time and at least 2.5 seconds apart, only when the dashboard's refresh date changes. It copies every table and re-runs every chart's query, and saves them in one file. The server answers from that file and never contacts the dashboard while answering. The \"how current\" date is when the Mayor's Office of Food Policy last refreshed the dashboard, not when BetaNYC copied it; each answer's source line gives BetaNYC's copy date.",
+      "changes": {
+        "changed": true,
+        "steps": ["filtered", "reshaped"],
+        "detail": "Each chart's query is re-run as one flat table, with the filters the page opens with. Rows identical in every column are stored once with a count. Columns the dashboard's own model cannot serve are left out and named. The place tools pick rows for one place out of several tables, and the food help tool picks sites by place, day and time and writes hours as plain times. Each table's original source comes from BetaNYC's register of the dashboard's tables."
+      },
+      "verify_at": "https://app.powerbi.com/view?r=eyJrIjoiYTExZDk3YTQtODlmNy00YzkyLWJjNWUtMzhjYmZjZjJhNGMzIiwidCI6IjZmNjBmMGIzLTVmMDYtNGUwOS05NzE1LTk4OWRiYThjYzdkOCIsImMiOjN9",
+      "freshness": { "kind": "hook", "key": "foodscape_refresh" },
+      "update_frequency": "irregular",
+      "coverage": {
+        "start": null,
+        "end": null,
+        "geography": "New York City",
+        "known_gaps": [
+          "The dashboard's ArcGIS maps read 14 map layers straight from ArcGIS; those layers are not in the dashboard's data model. BetaNYC copies them separately (see the foodscape-map-layers source).",
+          "A chart's numbers are as the page opens; a slicer changed on the live page would change them.",
+          "A few calculated columns fail inside the dashboard's own model and cannot be copied; describe_table names them."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://www.nyc.gov/main/terms-of-use",
+        "credit_line": "Source: NYC Mayor's Office of Food Policy, NYC Foodscape Navigator."
+      },
+      "report_errors": {
+        "upstream_url": "https://www.nyc.gov/site/foodpolicy/index.page"
+      },
+      "tools": ["list_pages", "get_page", "get_visual", "list_tables", "describe_table", "query_table", "source_of", "food_profile", "find_food_help"],
+      "caveats": [
+        "Food pantry and soup kitchen hours change. Call ahead, or check https://foodhelp.nyc.gov/ or 311.",
+        "The dashboard is a beta. Its tables and charts can change shape when it is refreshed; the harvester stops on any change instead of serving numbers that no longer fit."
+      ]
+    },
+    {
+      "id": "foodscape-map-layers",
+      "title": "NYC Foodscape Navigator map layers (ArcGIS)",
+      "what": "The public ArcGIS map layers the dashboard's maps draw: borough, community district and CDTA boundaries, food insecurity by census tract and by community district, SNAP participation by community district, supermarket need, grocery costs by congressional district, farmers markets, WIC program sites and authorized retailers, Shop Healthy stores, food scrap drop-off sites and food help programs.",
+      "source_name": "NYC Foodscape Navigator (Power BI report, Publish to web)",
+      "publisher": {
+        "name": "NYC Mayor's Office of Food Policy",
+        "url": "https://www.nyc.gov/site/foodpolicy/index.page"
+      },
+      "source_url": "https://app.powerbi.com/view?r=eyJrIjoiYTExZDk3YTQtODlmNy00YzkyLWJjNWUtMzhjYmZjZjJhNGMzIiwidCI6IjZmNjBmMGIzLTVmMDYtNGUwOS05NzE1LTk4OWRiYThjYzdkOCIsImMiOjN9",
+      "official": true,
+      "how_gathered": "BetaNYC's harvester reads each layer's link from the dashboard's own saved layout, then uses Esri's documented ArcGIS REST API: the layer's metadata, its feature count, and every feature as GeoJSON, paged, one request at a time and at least 2.5 seconds apart. It checks that the features saved equal the layer's own count. A layer that asks for a login or token is skipped and recorded. Each answer names the layer's own ArcGIS link.",
+      "changes": {
+        "changed": true,
+        "steps": [
+          "filtered"
+        ],
+        "detail": "Features are stored as their fields plus GeoJSON geometry in longitude and latitude (WGS84), as ArcGIS returns them. The place tools pick features and food help sites by whether they fall inside a community district or borough boundary from these layers, using BetaNYC's own point-in-polygon check."
+      },
+      "verify_at": "https://app.powerbi.com/view?r=eyJrIjoiYTExZDk3YTQtODlmNy00YzkyLWJjNWUtMzhjYmZjZjJhNGMzIiwidCI6IjZmNjBmMGIzLTVmMDYtNGUwOS05NzE1LTk4OWRiYThjYzdkOCIsImMiOjN9",
+      "freshness": {
+        "kind": "hook",
+        "key": "map_layers_copied"
+      },
+      "update_frequency": "irregular",
+      "coverage": {
+        "start": null,
+        "end": null,
+        "geography": "New York City",
+        "known_gaps": [
+          "Each layer belongs to the ArcGIS organization that hosts it; the layer's own link is in every answer. The dashboard does not say who maintains each one.",
+          "A point exactly on a boundary line may be counted on either side."
+        ]
+      },
+      "terms": {
+        "license_name": "None stated by the publisher",
+        "terms_url": "https://www.nyc.gov/main/terms-of-use",
+        "credit_line": "Source: NYC Mayor's Office of Food Policy, NYC Foodscape Navigator."
+      },
+      "report_errors": {
+        "upstream_url": "https://www.nyc.gov/site/foodpolicy/index.page"
+      },
+      "tools": [
+        "list_map_layers",
+        "get_map_layer",
+        "food_profile",
+        "find_food_help"
+      ],
+      "caveats": [
+        "Food pantry and soup kitchen hours change. Call ahead, or check https://foodhelp.nyc.gov/ or 311."
+      ]
+    }
+  ]
+}

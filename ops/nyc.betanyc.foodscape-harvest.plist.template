@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent template for the daily NYC Foodscape Navigator change check and harvest.
+  Not installed by anything in this repo. Fill the tokens and load it by hand (ops/README.md):
+    @WRAPPER@  absolute path to ops/foodscape_harvest_cron.sh
+    @WORKDIR@  absolute path to this repo
+    @LOG@      absolute path to ~/Library/Logs/betanyc-foodscape-harvest.log
+  Needs only python3 (stdlib) and curl, both in /usr/bin.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>nyc.betanyc.foodscape-harvest</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>@WRAPPER@</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>@WORKDIR@</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <!-- 05:00 daily: after the 04:30 nyc.betanyc.mcp-refresh-local job, before the 05:30 HA morning report. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>5</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>RunAtLoad</key>
+    <false/>
+    <key>StandardOutPath</key>
+    <string>@LOG@</string>
+    <key>StandardErrorPath</key>
+    <string>@LOG@</string>
+</dict>
+</plist>
