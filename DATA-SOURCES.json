@@ -128,7 +128,7 @@
           "reshaped",
           "merged"
         ],
-        "detail": "Street names are shortened to one spelling (STREET to ST, EAST to E, 3RD to 3), PAD's duplicate rows are merged, and street corners are built from LION's nodes where two or more differently named built streets meet. Distances are as the crow flies from the address's point, not from a door."
+        "detail": "Street names are shortened to one spelling (STREET to ST, EAST to E, 3RD to 3), PAD's duplicate rows are merged, street corners are built from LION's nodes where two or more differently named built streets meet (each half of a divided street also gets its plain name), and points are rounded to a millionth of a degree. Messy text is cleaned up before the lookup (number ranges, letters on house numbers, floors and units). Distances are as the crow flies from the address's point, not from a door."
       },
       "verify_at": "https://planninglabs.nyc3.digitaloceanspaces.com/geosearch-data/latest/labs-geosearch-pad-normalized.csv",
       "freshness": {
