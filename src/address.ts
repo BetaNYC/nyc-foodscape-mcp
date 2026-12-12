@@ -4,6 +4,7 @@
 // address file built by addressfile/build.py (no server, no Docker, nothing leaves the computer).
 // Plain TypeScript with erasable types only, so `node find_address.ts` runs it as-is.
 // BetaNYC MCP servers copy this file; change it here first, then copy.
+import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 export type Found = {
@@ -34,6 +35,7 @@ export class AddressFile {
   meta: Record<string, string> = {};
 
   constructor(path: string) {
+    if (!existsSync(path)) throw new Error(`No address file at ${path}. The file is not in the repo: download it with addressfile/get.sh (from https://github.com/BetaNYC/nyc-address-lookup/releases/latest) or build it with addressfile/make.sh`);
     this.db = new DatabaseSync(path, { readOnly: true });
     for (const r of this.db.prepare("select long, short from word").all() as any[]) this.words.set(r.long, r.short);
     for (const r of this.db.prepare("select key, value from meta").all() as any[]) this.meta[r.key] = r.value;
@@ -164,7 +166,6 @@ export function feet(a: { lat: number; lon: number }, b: { lat: number; lon: num
 
 // END COPY ------------------------------------------------------------------------------------
 
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
